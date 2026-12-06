@@ -88,6 +88,33 @@ Motion designers who want stylized, animated, or renderable grids get a dedicate
 
 > **Why `(SwissGrid_Modules)` is in parentheses:** After Effects ignores folders wrapped in `(...)` and files with `.jsxinc` extensions when scanning `ScriptUI Panels`, keeping your **Window** menu clean with only `SwissLayoutStudioPro.jsx`.
 
+### Troubleshooting: Not Showing in the `Window` Menu or Unsigned Warning
+
+1. **Check Folder Nesting (Most Common):** Make sure `SwissLayoutStudioPro.jsx` and `(SwissGrid_Modules)` are placed **directly** inside `ScriptUI Panels`—not inside an extracted wrapper folder like `swiss-layout-studio-pro-main/`.
+2. **Windows Permissions Alternative:** If `Program Files` blocks copying or log writing, you can install into your user-level scripts folder instead:
+   ```text
+   C:\Users\<YourUsername>\Documents\Adobe\After Effects <version>\Scripts\ScriptUI Panels\
+   ```
+   *(Or `%APPDATA%\Adobe\After Effects\<version>\Scripts\ScriptUI Panels\`)*
+3. **Restart After Effects:** AE only scans `ScriptUI Panels` at startup.
+4. **Windows Registry / macOS `PlayerDebugMode` (For Unsigned Adobe Panels/Extensions):**
+   While native `.jsx` ScriptUI scripts do not require Adobe signing, if your system or an Adobe CC update restricts unsigned panels/extensions, enable `PlayerDebugMode` and restart After Effects:
+   - **Windows Registry (`regedit` or Command Prompt):**
+     1. Press `Win + R`, type `regedit`, and press **Enter**.
+     2. Navigate to `HKEY_CURRENT_USER\Software\Adobe\CSXS.11` and `HKEY_CURRENT_USER\Software\Adobe\CSXS.12` *(create the `CSXS.11` / `CSXS.12` keys if missing; `CSXS.12` applies to AE 2024/2025+)*.
+     3. Create a **New → String Value (`REG_SZ`)** named `PlayerDebugMode` and set its value to `1`.
+     4. Or run these two commands in **Command Prompt**:
+        ```cmd
+        reg add HKEY_CURRENT_USER\SOFTWARE\Adobe\CSXS.11 /t REG_SZ /v PlayerDebugMode /d 1 /f
+        reg add HKEY_CURRENT_USER\SOFTWARE\Adobe\CSXS.12 /t REG_SZ /v PlayerDebugMode /d 1 /f
+        ```
+   - **macOS Terminal:**
+     ```bash
+     defaults write com.adobe.CSXS.11 PlayerDebugMode 1
+     defaults write com.adobe.CSXS.12 PlayerDebugMode 1
+     killall -u $(whoami) cfprefsd
+     ```
+
 ---
 
 ## Architecture & `.jsxbin` Build

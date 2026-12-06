@@ -98,6 +98,44 @@
 
 > **چرا نام پوشه `(SwissGrid_Modules)` داخل پرانتز است؟** افتر افکت پوشه‌هایی را که نام‌شان داخل پرانتز `(...)` باشد و فایل‌های `.jsxinc` را هنگام اسکن منوی `Window` نادیده می‌گیرد تا در منوی Window فقط خود فایل `SwissLayoutStudioPro.jsx` نمایش داده شود.
 
+### عیب‌یابی: نمایش ندادن پلاگین در منوی `Window` یا خطای امضای دیجیتال (Registry Fix)
+
+1. **بررسی تو در تو نبودن پوشه‌ها (شایع‌ترین علت):** مطمئن شوید فایل `SwissLayoutStudioPro.jsx` و پوشه `(SwissGrid_Modules)` **مستقیماً** در سطح اول پوشه `ScriptUI Panels` باشند (نه داخل یک پوشه اضافی مثل `swiss-layout-studio-pro-main`).
+2. **مسیر جایگزین در ویندوز (بدون نیاز به دسترسی ادمین):** اگر `Program Files` اجازه کپی یا نوشتن نداد، فایل‌ها را در مسیر کاربری زیر قرار دهید:
+   <div dir="ltr">
+
+   ```text
+   C:\Users\<YourUsername>\Documents\Adobe\After Effects <version>\Scripts\ScriptUI Panels\
+   ```
+
+   </div>
+3. **ری‌استارت افتر افکت:** افتر افکت لیست اسکریپت‌ها را فقط هنگام باز شدن برنامه می‌خواند.
+4. **تنظیمات رجیستری ویندوز / ترمینال مک (`PlayerDebugMode`) برای افزونه‌های بدون امضای ادوبی:**
+   اسکریپت‌های `.jsx` معمولاً بدون رجیستری هم اجرا می‌شوند، اما اگر سیستم یا نسخه افتر افکت شما به دلیل نداشتن امضای رسمی ادوبی جلوی نمایش/اجرای پنل‌های بدون لایسنس را گرفت، حالت Debug Mode ادوبی را با روش زیر فعال کرده و افتر افکت را ری‌استارت کنید:
+   - **روش رجیستری در ویندوز (`regedit`):**
+     1. کلیدهای `Win + R` را بزنید، عبارت `regedit` را تایپ کنید و **Enter** بزنید.
+     2. به مسیر `HKEY_CURRENT_USER\Software\Adobe\CSXS.11` و `HKEY_CURRENT_USER\Software\Adobe\CSXS.12` بروید *(اگر پوشه `CSXS.11` یا `CSXS.12` وجود نداشت، روی `Adobe` کلیک راست کرده و با `New → Key` آن را بسازید؛ برای AE 2024/2025 به بالا `CSXS.12` استفاده می‌شود)*.
+     3. داخل هر دو کلید، یک **New → String Value (`REG_SZ`)** به نام **`PlayerDebugMode`** بسازید و مقدار آن را برابر **`1`** قرار دهید.
+     4. یا همین دو دستور را یک‌جا در **Command Prompt (CMD)** اجرا کنید:
+        <div dir="ltr">
+
+        ```cmd
+        reg add HKEY_CURRENT_USER\SOFTWARE\Adobe\CSXS.11 /t REG_SZ /v PlayerDebugMode /d 1 /f
+        reg add HKEY_CURRENT_USER\SOFTWARE\Adobe\CSXS.12 /t REG_SZ /v PlayerDebugMode /d 1 /f
+        ```
+
+        </div>
+   - **روش سریع در مک (Terminal):**
+     <div dir="ltr">
+
+     ```bash
+     defaults write com.adobe.CSXS.11 PlayerDebugMode 1
+     defaults write com.adobe.CSXS.12 PlayerDebugMode 1
+     killall -u $(whoami) cfprefsd
+     ```
+
+     </div>
+
 ---
 
 ## معماری پروژه و خروجی `.jsxbin`
