@@ -16,6 +16,14 @@ Swiss Layout Studio Pro brings Swiss typographic rigor, broadcast/social safe zo
 
 ---
 
+## Demo & Video Walkthrough
+
+![Swiss Layout Studio Pro Demo](./assets/demo.gif)
+
+- [▶ **Watch Full HD Video Walkthrough (MP4, 3:13)**](./assets/demo.mp4)
+
+---
+
 ## Key Highlights & Dual-Mode Design
 
 ### 1. Guide-First & Low-Spec Friendly by Default
