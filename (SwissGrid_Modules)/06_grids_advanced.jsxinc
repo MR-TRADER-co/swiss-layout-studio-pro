@@ -1,0 +1,377 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 06_grids_advanced.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 06_grids_advanced.jsxinc
+ * New Perspective (1/2/3-Pt Null-Driven) & Typography/Swiss/Logo Grids (8 Models)
+ */
+(function(S) {
+    var Reg = S.GridRegistry;
+    var Geo = S.GeometryEngine;
+
+    function addPerspectiveRays(desc, vpX, vpY, w, h, rayCount) {
+        var step = (Math.PI * 2) / rayCount;
+        var maxDist = Math.sqrt(w * w + h * h) * 1.5;
+        for (var i = 0; i < rayCount; i++) {
+            var ang = i * step;
+            var dx = Math.cos(ang);
+            var dy = Math.sin(ang);
+            // Intersect ray from (vpX, vpY) with canvas bounds [0..w] x [0..h]
+            var tMin = maxDist;
+            if (dx > 0.0001) tMin = Math.min(tMin, (w - vpX) / dx);
+            else if (dx < -0.0001) tMin = Math.min(tMin, (0 - vpX) / dx);
+            if (dy > 0.0001) tMin = Math.min(tMin, (h - vpY) / dy);
+            else if (dy < -0.0001) tMin = Math.min(tMin, (0 - vpY) / dy);
+            if (tMin > 0) {
+                desc.lines.push([vpX, vpY, vpX + dx * tMin, vpY + dy * tMin]);
+            }
+        }
+    }
+
+    // 1. 1-Point Perspective
+    Reg.register({
+        id: "persp1pt",
+        layerName: "SwissGrid_Persp1Pt",
+        displayName: "1-Point Perspective",
+        category: "Perspective",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        isPerspective: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var vpX = w * 0.5;
+            var vpY = h * 0.5;
+            var rayCount = opts.isPreview ? 12 : 16;
+
+            desc.lines.push([0, vpY, w, vpY]); // Horizon
+            addPerspectiveRays(desc, vpX, vpY, w, h, rayCount);
+            desc.dots.push({ x: vpX, y: vpY, r: Math.max(3, Math.min(w, h) * 0.015), style: "dot" });
+
+            desc.perspectivePoints = [{ name: "VP1", x: vpX, y: vpY }];
+            desc.horizonY = vpY;
+            return desc;
+        }
+    });
+
+    // 2. 2-Point Perspective
+    Reg.register({
+        id: "persp2pt",
+        layerName: "SwissGrid_Persp2Pt",
+        displayName: "2-Point Perspective",
+        category: "Perspective",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        isPerspective: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var vp1X = w * 0.08, vp1Y = h * 0.5;
+            var vp2X = w * 0.92, vp2Y = h * 0.5;
+            var rayCount = opts.isPreview ? 8 : 12;
+
+            desc.lines.push([0, vp1Y, w, vp1Y]); // Horizon
+            addPerspectiveRays(desc, vp1X, vp1Y, w, h, rayCount);
+            addPerspectiveRays(desc, vp2X, vp2Y, w, h, rayCount);
+
+            var r = Math.max(3, Math.min(w, h) * 0.015);
+            desc.dots.push({ x: vp1X, y: vp1Y, r: r, style: "dot" });
+            desc.dots.push({ x: vp2X, y: vp2Y, r: r, style: "dot" });
+
+            desc.perspectivePoints = [
+                { name: "VP1", x: vp1X, y: vp1Y },
+                { name: "VP2", x: vp2X, y: vp2Y }
+            ];
+            desc.horizonY = vp1Y;
+            return desc;
+        }
+    });
+
+    // 3. 3-Point Perspective
+    Reg.register({
+        id: "persp3pt",
+        layerName: "SwissGrid_Persp3Pt",
+        displayName: "3-Point Perspective",
+        category: "Perspective",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        isPerspective: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var horY = h * 0.34;
+            var vp1X = w * 0.08, vp1Y = horY;
+            var vp2X = w * 0.92, vp2Y = horY;
+            var vp3X = w * 0.50, vp3Y = h * 0.92;
+            var rayCount = opts.isPreview ? 8 : 12;
+
+            desc.lines.push([0, horY, w, horY]); // Horizon
+            addPerspectiveRays(desc, vp1X, vp1Y, w, h, rayCount);
+            addPerspectiveRays(desc, vp2X, vp2Y, w, h, rayCount);
+            addPerspectiveRays(desc, vp3X, vp3Y, w, h, rayCount);
+
+            var r = Math.max(3, Math.min(w, h) * 0.015);
+            desc.dots.push({ x: vp1X, y: vp1Y, r: r, style: "dot" });
+            desc.dots.push({ x: vp2X, y: vp2Y, r: r, style: "dot" });
+            desc.dots.push({ x: vp3X, y: vp3Y, r: r, style: "dot" });
+
+            desc.perspectivePoints = [
+                { name: "VP1", x: vp1X, y: vp1Y },
+                { name: "VP2", x: vp2X, y: vp2Y },
+                { name: "VP3", x: vp3X, y: vp3Y }
+            ];
+            desc.horizonY = horY;
+            return desc;
+        }
+    });
+
+    // 4. Swiss Compound 3+4
+    Reg.register({
+        id: "swisscompound",
+        layerName: "SwissGrid_SwissCompound",
+        displayName: "Swiss Compound 3+4",
+        category: "Typography & Logo",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var margin = base * 0.05;
+            var gutter = base * 0.02;
+            var availW = w - (margin * 2);
+
+            // Outer margin frame
+            desc.lines.push([margin, 0, margin, h], [w - margin, 0, w - margin, h]);
+            desc.lines.push([0, margin, w, margin], [0, h - margin, w, h - margin]);
+            desc.guidesV.push(margin, w - margin);
+            desc.guidesH.push(margin, h - margin);
+
+            // 3-Column division lines
+            var col3W = (availW - gutter * 2) / 3;
+            for (var c3 = 0; c3 < 3; c3++) {
+                var l3 = margin + c3 * (col3W + gutter);
+                var r3 = l3 + col3W;
+                if (c3 > 0) {
+                    desc.lines.push([l3, 0, l3, h]);
+                    desc.guidesV.push(l3);
+                }
+                if (c3 < 2) {
+                    desc.lines.push([r3, 0, r3, h]);
+                    desc.guidesV.push(r3);
+                }
+            }
+
+            // 4-Column division lines
+            var col4W = (availW - gutter * 3) / 4;
+            for (var c4 = 0; c4 < 4; c4++) {
+                var l4 = margin + c4 * (col4W + gutter);
+                var r4 = l4 + col4W;
+                if (c4 > 0) {
+                    desc.lines.push([l4, margin, l4, h - margin]);
+                    desc.guidesV.push(l4);
+                }
+                if (c4 < 3) {
+                    desc.lines.push([r4, margin, r4, h - margin]);
+                    desc.guidesV.push(r4);
+                }
+            }
+
+            // Horizontal thirds inside margin
+            var availH = h - (margin * 2);
+            var y1 = margin + availH / 3;
+            var y2 = margin + (2 * availH) / 3;
+            desc.lines.push([0, y1, w, y1], [0, y2, w, y2]);
+            desc.guidesH.push(y1, y2);
+
+            desc.snapCells = {
+                xBounds: [margin, margin + col4W, margin + col3W, w / 2, w - margin - col3W, w - margin - col4W, w - margin],
+                yBounds: [margin, y1, y2, h - margin]
+            };
+            return desc;
+        }
+    });
+
+    // 5. Dot Matrix Grid
+    Reg.register({
+        id: "dotmatrix",
+        layerName: "SwissGrid_DotMatrix",
+        displayName: "Dot Matrix Grid",
+        category: "Typography & Logo",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxDots = opts.maxPrimitives || 120;
+            var margin = Math.min(w, h) * 0.08;
+            var usableW = Math.max(10, w - margin * 2);
+            var usableH = Math.max(10, h - margin * 2);
+
+            var aspect = usableW / usableH;
+            var rows = Math.max(2, Math.floor(Math.sqrt(maxDots / aspect)));
+            var cols = Math.max(2, Math.floor(rows * aspect));
+            while (cols * rows > maxDots && cols > 2) cols--;
+            while (cols * rows > maxDots && rows > 2) rows--;
+
+            var r = Math.max(1.5, Math.min(w, h) * (opts.isPreview ? 0.018 : 0.005));
+            desc.snapCells.xBounds = [];
+            desc.snapCells.yBounds = [];
+
+            for (var ix = 0; ix < cols; ix++) {
+                var px = (cols === 1) ? (w / 2) : (margin + (usableW * ix) / (cols - 1));
+                desc.snapCells.xBounds.push(px);
+            }
+            for (var iy = 0; iy < rows; iy++) {
+                var py = (rows === 1) ? (h / 2) : (margin + (usableH * iy) / (rows - 1));
+                desc.snapCells.yBounds.push(py);
+            }
+            for (var rIdx = 0; rIdx < rows; rIdx++) {
+                var y = desc.snapCells.yBounds[rIdx];
+                for (var cIdx = 0; cIdx < cols; cIdx++) {
+                    var x = desc.snapCells.xBounds[cIdx];
+                    desc.dots.push({ x: x, y: y, r: r, style: "dot" });
+                }
+            }
+            return desc;
+        }
+    });
+
+    // 6. Registration Crosshairs
+    Reg.register({
+        id: "crosshairgrid",
+        layerName: "SwissGrid_CrosshairGrid",
+        displayName: "Reg. Crosshairs",
+        category: "Typography & Logo",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxMarks = opts.isPreview ? 15 : Math.floor((opts.maxPrimitives || 120) / 2);
+            var margin = Math.min(w, h) * 0.09;
+            var usableW = Math.max(10, w - margin * 2);
+            var usableH = Math.max(10, h - margin * 2);
+
+            var aspect = usableW / usableH;
+            var rows = Math.max(2, Math.floor(Math.sqrt(maxMarks / aspect)));
+            var cols = Math.max(2, Math.floor(rows * aspect));
+            while (cols * rows > maxMarks && cols > 2) cols--;
+            while (cols * rows > maxMarks && rows > 2) rows--;
+
+            var arm = Math.max(3, Math.min(w, h) * (opts.isPreview ? 0.032 : 0.013));
+            desc.snapCells.xBounds = [];
+            desc.snapCells.yBounds = [];
+
+            for (var ix = 0; ix < cols; ix++) {
+                desc.snapCells.xBounds.push((cols === 1) ? (w / 2) : (margin + (usableW * ix) / (cols - 1)));
+            }
+            for (var iy = 0; iy < rows; iy++) {
+                desc.snapCells.yBounds.push((rows === 1) ? (h / 2) : (margin + (usableH * iy) / (rows - 1)));
+            }
+            for (var rIdx = 0; rIdx < rows; rIdx++) {
+                var y = desc.snapCells.yBounds[rIdx];
+                for (var cIdx = 0; cIdx < cols; cIdx++) {
+                    var x = desc.snapCells.xBounds[cIdx];
+                    desc.dots.push({ x: x, y: y, r: arm, style: "cross" });
+                }
+            }
+            return desc;
+        }
+    });
+
+    // 7. Optical vs. Geometric Center
+    Reg.register({
+        id: "opticalcenter",
+        layerName: "SwissGrid_OpticalCenter",
+        displayName: "Optical vs. Geo",
+        category: "Typography & Logo",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var geoX = w * 0.5;
+            var geoY = h * 0.5;
+            var optY = h * 0.47; // ~47% height optical center
+
+            // Geometric center axes
+            desc.lines.push([geoX, 0, geoX, h]);
+            desc.lines.push([0, geoY, w, geoY]);
+
+            // Optical center horizontal line
+            desc.lines.push([0, optY, w, optY]);
+
+            // Visual balance box (60% width x 56% height centered at optical center)
+            var bW = w * 0.60, bH = h * 0.56;
+            var bX = (w - bW) / 2;
+            var bY = optY - bH / 2;
+            Geo.addRectLines(desc, bX, bY, bW, bH);
+
+            // Diagonals inside balance box
+            desc.lines.push([bX, bY, bX + bW, bY + bH]);
+            desc.lines.push([bX, bY + bH, bX + bW, bY]);
+
+            desc.dots.push({ x: geoX, y: optY, r: Math.max(3, Math.min(w, h) * 0.015), style: "dot" });
+            desc.guidesV = [bX, geoX, bX + bW];
+            desc.guidesH = [bY, optY, geoY, bY + bH];
+            desc.snapCells = { xBounds: [bX, geoX, bX + bW], yBounds: [bY, optY, bY + bH] };
+            return desc;
+        }
+    });
+
+    // 8. Hexagonal / Honeycomb (Deduplicated edges + strict primitive cap)
+    Reg.register({
+        id: "hexgrid",
+        layerName: "SwissGrid_HexGrid",
+        displayName: "Hexagonal Mesh",
+        category: "Typography & Logo",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxLines = opts.maxPrimitives || 120;
+            // Estimate ~3.2 unique edges per hex cell
+            var targetCells = Math.max(3, Math.floor(maxLines / 3.2));
+            var r = Math.sqrt((w * h) / (2.598076 * targetCells));
+            var minR = Math.min(w, h) * (opts.isPreview ? 0.14 : 0.065);
+            if (r < minR) r = minR;
+
+            var hexW = Math.sqrt(3) * r;
+            var rowStep = 1.5 * r;
+            var seen = {};
+
+            function edgeKey(x1, y1, x2, y2) {
+                var ax = Math.round(x1 * 10), ay = Math.round(y1 * 10);
+                var bx = Math.round(x2 * 10), by = Math.round(y2 * 10);
+                if (ax < bx || (ax === bx && ay <= by)) {
+                    return ax + "," + ay + "|" + bx + "," + by;
+                }
+                return bx + "," + by + "|" + ax + "," + ay;
+            }
+
+            var rowCount = Math.ceil(h / rowStep) + 2;
+            var colCount = Math.ceil(w / hexW) + 2;
+
+            for (var row = -1; row < rowCount; row++) {
+                var cy = row * rowStep;
+                var xOffset = (row & 1) ? (hexW * 0.5) : 0;
+                for (var col = -1; col < colCount; col++) {
+                    var cx = col * hexW + xOffset;
+                    if (cx + hexW < 0 || cx - hexW > w || cy + r < 0 || cy - r > h) continue;
+
+                    var pts = [];
+                    for (var k = 0; k < 6; k++) {
+                        var ang = (Math.PI / 180) * (60 * k - 30);
+                        pts.push([cx + r * Math.cos(ang), cy + r * Math.sin(ang)]);
+                    }
+                    for (var e = 0; e < 6; e++) {
+                        var p1 = pts[e];
+                        var p2 = pts[(e + 1) % 6];
+                        var key = edgeKey(p1[0], p1[1], p2[0], p2[1]);
+                        if (!seen[key]) {
+                            seen[key] = true;
+                            desc.lines.push([p1[0], p1[1], p2[0], p2[1]]);
+                            if (desc.lines.length >= maxLines) return desc;
+                        }
+                    }
+                }
+            }
+            return desc;
+        }
+    });
+})(SwissStudio);

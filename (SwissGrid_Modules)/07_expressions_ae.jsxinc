@@ -1,0 +1,1169 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 07_expressions_ae.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 07_expressions_ae.jsxinc
+ * ExpressionBuilder & AEAdapter
+ * Crash-safe Undo wrapper, Shape/Guide/Matte/VP Null builders,
+ * Recursive live style updates, Timeline utilities, and KBar headless hook.
+ */
+(function(S) {
+    var Utils = S.Utils;
+    var JSONHelper = Utils.JSONHelper;
+    var ColorHelper = Utils.ColorHelper;
+    var StringHelper = Utils.StringHelper;
+    var GridRegistry = S.GridRegistry;
+    var GeometryEngine = S.GeometryEngine;
+
+    var COMMENT_PREFIX = "SWISS_GRID::";
+    var VP_COMMENT_PREFIX = "SWISS_GRID_VP::";
+    var Logger = S.Logger;
+    var _hiddenGuidesByComp = {};
+
+    function getCompGuideKey(comp) {
+        if (!comp) return "";
+        return (typeof comp.id !== "undefined") ? String(comp.id) : String(comp.name);
+    }
+
+    function runUndoable(label, fn) {
+        if (Logger) {
+            Logger.aeEvent("UNDO_BEGIN", label);
+            Logger.snapshotAEState("BEFORE_" + label);
+        }
+        app.beginUndoGroup(label);
+        try {
+            var res = fn();
+            if (Logger) Logger.aeEvent("UNDO_END", label);
+            return res;
+        } catch (err) {
+            if (Logger) Logger.error("AEAdapter", "Error inside UndoGroup: " + label, err);
+            throw err;
+        } finally {
+            app.endUndoGroup();
+        }
+    }
+
+    function getActiveComp() {
+        var comp = (app && app.project) ? app.project.activeItem : null;
+        if (!comp || !(comp instanceof CompItem)) return null;
+        return comp;
+    }
+
+    function parseGridComment(layer) {
+        if (!layer) return null;
+        try {
+            var cmt = layer.comment || "";
+            if (StringHelper.startsWith(cmt, COMMENT_PREFIX)) {
+                var rest = cmt.substring(COMMENT_PREFIX.length);
+                var sep = rest.indexOf("::");
+                if (sep !== -1) {
+                    var id = rest.substring(0, sep);
+                    var jsonStr = rest.substring(sep + 2);
+                    var meta = {};
+                    try { meta = JSONHelper.parse(jsonStr); } catch (e) {}
+                    return { id: id, meta: meta || {} };
+                }
+                return { id: rest, meta: {} };
+            }
+            // Fallback for legacy layers created by earlier versions
+            var all = GridRegistry.getAll();
+            for (var i = 0; i < all.length; i++) {
+                if (layer.name === all[i].layerName) {
+                    return { id: all[i].id, meta: {} };
+                }
+            }
+        } catch (e2) {}
+        return null;
+    }
+
+    function isGridLayer(layer) {
+        return parseGridComment(layer) !== null;
+    }
+
+    function isVPLayer(layer) {
+        if (!layer) return false;
+        try {
+            return StringHelper.startsWith(layer.comment || "", VP_COMMENT_PREFIX);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function isLabelLayer(layer) {
+        if (!layer) return false;
+        try {
+            return StringHelper.startsWith(layer.comment || "", "SWISS_GRID_LABEL::");
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function getActiveGridLayers(comp) {
+        var out = [];
+        if (!comp) return out;
+        for (var i = 1; i <= comp.numLayers; i++) {
+            var lay = comp.layer(i);
+            var parsed = parseGridComment(lay);
+            if (parsed) {
+                out.push({ layer: lay, id: parsed.id, meta: parsed.meta });
+            }
+        }
+        return out;
+    }
+
+    function getActiveGridIds(comp) {
+        var map = {};
+        var list = [];
+        var layers = getActiveGridLayers(comp);
+        for (var i = 0; i < layers.length; i++) {
+            var id = layers[i].id;
+            if (!map[id]) {
+                map[id] = true;
+                list.push(id);
+            }
+        }
+        return { map: map, list: list };
+    }
+
+    // Read 2D position safely even when dimensions are separated
+    function getLayerPos2D(layer, t) {
+        var tr = layer.transform;
+        try {
+            if (tr.position && tr.position.dimensionsSeparated) {
+                return [
+                    tr.property("ADBE Position_0").valueAtTime(t, false),
+                    tr.property("ADBE Position_1").valueAtTime(t, false)
+                ];
+            }
+        } catch (e) {}
+        var p = tr.position.valueAtTime(t, false);
+        return [p[0], p[1]];
+    }
+
+    // Compute comp-space bounding box of a layer via sourceRectAtTime + parent transform chain
+    function computeLayerCompBounds(comp, layer) {
+        var t = comp.time;
+        var rect = null;
+        try {
+            if (typeof layer.sourceRectAtTime === "function") {
+                rect = layer.sourceRectAtTime(t, false);
+            }
+        } catch (e) {}
+
+        var l = 0, top = 0, rw = 100, rh = 100;
+        if (rect && rect.width > 0.1 && rect.height > 0.1) {
+            l = rect.left;
+            top = rect.top;
+            rw = rect.width;
+            rh = rect.height;
+        } else if (layer.width && layer.height) {
+            l = 0;
+            top = 0;
+            rw = layer.width;
+            rh = layer.height;
+        }
+
+        var corners = [
+            [l, top],
+            [l + rw, top],
+            [l + rw, top + rh],
+            [l, top + rh]
+        ];
+
+        // Build parent chain from layer up to root
+        var chain = [];
+        var cur = layer;
+        while (cur) {
+            chain.push(cur);
+            cur = cur.parent;
+        }
+
+        for (var c = 0; c < corners.length; c++) {
+            var pt = corners[c];
+            for (var k = 0; k < chain.length; k++) {
+                var node = chain[k];
+                var tr = node.transform;
+                var ap = tr.anchorPoint.valueAtTime(t, false);
+                var sc = tr.scale.valueAtTime(t, false);
+                var pos = getLayerPos2D(node, t);
+                var rotDeg = 0;
+                try {
+                    if (node.threeDLayer && tr.zRotation) {
+                        rotDeg = tr.zRotation.valueAtTime(t, false);
+                    } else if (tr.rotation) {
+                        rotDeg = tr.rotation.valueAtTime(t, false);
+                    }
+                } catch (eRot) {}
+
+                var dx = (pt[0] - ap[0]) * (sc[0] / 100);
+                var dy = (pt[1] - ap[1]) * (sc[1] / 100);
+                var rad = (rotDeg * Math.PI) / 180;
+                var cosR = Math.cos(rad);
+                var sinR = Math.sin(rad);
+                pt = [
+                    (dx * cosR - dy * sinR) + pos[0],
+                    (dx * sinR + dy * cosR) + pos[1]
+                ];
+            }
+            corners[c] = pt;
+        }
+
+        var minX = corners[0][0], maxX = corners[0][0];
+        var minY = corners[0][1], maxY = corners[0][1];
+        for (var i = 1; i < corners.length; i++) {
+            if (corners[i][0] < minX) minX = corners[i][0];
+            if (corners[i][0] > maxX) maxX = corners[i][0];
+            if (corners[i][1] < minY) minY = corners[i][1];
+            if (corners[i][1] > maxY) maxY = corners[i][1];
+        }
+
+        return {
+            x: minX,
+            y: minY,
+            w: Math.max(10, maxX - minX),
+            h: Math.max(10, maxY - minY),
+            isLayer: true,
+            targetLayerName: layer.name
+        };
+    }
+
+    function getTargetBounds(comp, scope) {
+        if (scope !== "layer") {
+            return { x: 0, y: 0, w: comp.width, h: comp.height, isLayer: false };
+        }
+        var sel = comp.selectedLayers;
+        var target = null;
+        for (var i = 0; i < sel.length; i++) {
+            if (!isGridLayer(sel[i]) && !isVPLayer(sel[i]) && !isLabelLayer(sel[i])) {
+                target = sel[i];
+                break;
+            }
+        }
+        if (!target) {
+            alert("Please select a target layer in the active composition (or switch Scope to Full Comp).");
+            return null;
+        }
+        return computeLayerCompBounds(comp, target);
+    }
+
+    // =========================================================================
+    // ExpressionBuilder (Auto-Responsive Grids & Perspective Rays)
+    // =========================================================================
+    var ExpressionBuilder = {
+        attachResponsiveSliders: function(layer, gridDef, opts) {
+            var fx = layer.property("ADBE Effect Parade");
+            if (!fx) return;
+
+            function addSlider(name, val) {
+                var s = fx.addProperty("ADBE Slider Control");
+                s.name = name;
+                s.property("ADBE Slider Control-0001").setValue(val);
+            }
+            function addCheckbox(name, val) {
+                var cb = fx.addProperty("ADBE Checkbox Control");
+                cb.name = name;
+                cb.property("ADBE Checkbox Control-0001").setValue(val ? 1 : 0);
+            }
+
+            var defaultCols = 3;
+            var defaultRows = 3;
+            var defaultMargin = 5.5;
+            var defaultGutter = 2.5;
+
+            var colPresets = {
+                1: [5.5, 0], 2: [5.5, 2.8], 3: [5.5, 2.5],
+                4: [4.5, 1.8], 5: [3.8, 1.4], 6: [3.0, 1.1]
+            };
+
+            if (gridDef.id.indexOf("modular") === 0) {
+                var n = parseInt(gridDef.id.replace("modular", ""), 10) || 4;
+                defaultCols = n; defaultRows = n;
+                defaultMargin = 0; defaultGutter = 0;
+            } else if (gridDef.id.indexOf("column") === 0) {
+                defaultCols = parseInt(gridDef.id.replace("column", ""), 10) || 3;
+                if (colPresets[defaultCols]) {
+                    defaultMargin = colPresets[defaultCols][0];
+                    defaultGutter = colPresets[defaultCols][1];
+                }
+            } else if (gridDef.id.indexOf("row") === 0) {
+                defaultRows = parseInt(gridDef.id.replace("row", ""), 10) || 3;
+                if (colPresets[defaultRows]) {
+                    defaultMargin = colPresets[defaultRows][0];
+                    defaultGutter = colPresets[defaultRows][1];
+                }
+            }
+
+            addSlider("Columns", defaultCols);
+            addSlider("Rows", defaultRows);
+            addSlider("Margin %", defaultMargin);
+            addSlider("Gutter %", defaultGutter);
+            addCheckbox("Flip H", !!opts.flipH);
+            addCheckbox("Flip V", !!opts.flipV);
+        },
+
+        buildResponsiveLineExpr: function(kind, index, total, isHorizontal) {
+            var flipAxis = isHorizontal ? "Flip V" : "Flip H";
+            var spanVar = isHorizontal ? "thisComp.height" : "thisComp.width";
+
+            if (kind === "norm") {
+                // Normalized ratio line (e.g. thirds, golden, modular)
+                var ratio = index;
+                if (isHorizontal) {
+                    return [
+                        "var w = thisComp.width; var h = thisComp.height;",
+                        "var fv = effect('Flip V')('Checkbox').value;",
+                        "var t = " + ratio + ";",
+                        "var y = (fv ? (1 - t) : t) * h;",
+                        "createPath([[0, y], [w, y]], [], [], false);"
+                    ].join("\n");
+                }
+                return [
+                    "var w = thisComp.width; var h = thisComp.height;",
+                    "var fh = effect('Flip H')('Checkbox').value;",
+                    "var t = " + ratio + ";",
+                    "var x = (fh ? (1 - t) : t) * w;",
+                    "createPath([[x, 0], [x, h]], [], [], false);"
+                ].join("\n");
+            }
+
+            if (kind === "colEdge" || kind === "rowEdge") {
+                // index: edgeIdx ("marginL", "marginR", "colLeft", "colRight") + colIdx
+                var countName = isHorizontal ? "Rows" : "Columns";
+                return [
+                    "var w = thisComp.width; var h = thisComp.height;",
+                    "var base = Math.min(w, h);",
+                    "var cnt = Math.max(1, Math.round(effect('" + countName + "')('Slider').value));",
+                    "var m = base * (Math.max(0, effect('Margin %')('Slider').value) / 100);",
+                    "var g = (cnt <= 1) ? 0 : base * (Math.max(0, effect('Gutter %')('Slider').value) / 100);",
+                    "var span = " + spanVar + ";",
+                    "var avail = span - m * 2;",
+                    "var cell = (avail - g * (cnt - 1)) / cnt;",
+                    "var flip = effect('" + flipAxis + "')('Checkbox').value;",
+                    "var pos = " + total + ";", // precomputed expression token
+                    "var val = pos;",
+                    "if (flip) val = span - val;",
+                    isHorizontal
+                        ? "createPath([[0, val], [w, val]], [], [], false);"
+                        : "createPath([[val, 0], [val, h]], [], [], false);"
+                ].join("\n");
+            }
+
+            return null;
+        },
+
+        buildPerspectiveRayExpr: function(vpLayerName, angleRad) {
+            return [
+                "var p = thisComp.layer(\"" + vpLayerName + "\").transform.position;",
+                "var dx = " + Math.cos(angleRad).toFixed(6) + ";",
+                "var dy = " + Math.sin(angleRad).toFixed(6) + ";",
+                "var L = Math.sqrt(thisComp.width * thisComp.width + thisComp.height * thisComp.height) * 1.5;",
+                "createPath([[p[0], p[1]], [p[0] + dx * L, p[1] + dy * L]], [], [], false);"
+            ].join("\n");
+        },
+
+        buildPerspectiveHorizonExpr: function(vp1Name, vp2Name) {
+            if (!vp2Name) {
+                return [
+                    "var p = thisComp.layer(\"" + vp1Name + "\").transform.position;",
+                    "createPath([[0, p[1]], [thisComp.width, p[1]]], [], [], false);"
+                ].join("\n");
+            }
+            return [
+                "var p1 = thisComp.layer(\"" + vp1Name + "\").transform.position;",
+                "var p2 = thisComp.layer(\"" + vp2Name + "\").transform.position;",
+                "var dx = p2[0] - p1[0]; var dy = p2[1] - p1[1];",
+                "var d = Math.sqrt(dx * dx + dy * dy);",
+                "if (d < 0.001) { dx = 1; dy = 0; d = 1; }",
+                "var ux = dx / d; var uy = dy / d;",
+                "var L = (thisComp.width + thisComp.height) * 2;",
+                "createPath([[p1[0] - ux * L, p1[1] - uy * L], [p1[0] + ux * L, p1[1] + uy * L]], [], [], false);"
+            ].join("\n");
+        }
+    };
+
+    // =========================================================================
+    // Vector & Stroke Helpers
+    // =========================================================================
+    function addLineToVectors(vectors, x1, y1, x2, y2, expr) {
+        var pathItem = vectors.addProperty("ADBE Vector Shape - Group");
+        var shapeProp = pathItem.property("ADBE Vector Shape");
+        var pathShape = shapeProp.value;
+        pathShape.vertices = [[x1, y1], [x2, y2]];
+        pathShape.closed = false;
+        shapeProp.setValue(pathShape);
+        if (expr && shapeProp.canSetExpression) {
+            try { shapeProp.expression = expr; } catch (e) {}
+        }
+        return pathItem;
+    }
+
+    function addArcToVectors(vectors, arc) {
+        var segs = arc.segments || 16;
+        var rx = (typeof arc.rx === "number") ? arc.rx : arc.r;
+        var ry = (typeof arc.ry === "number") ? arc.ry : arc.r;
+        var pts = [];
+        for (var s = 0; s <= segs; s++) {
+            var theta = arc.startAngle + (arc.endAngle - arc.startAngle) * (s / segs);
+            pts.push([arc.cx + rx * Math.cos(theta), arc.cy + ry * Math.sin(theta)]);
+        }
+        var pathItem = vectors.addProperty("ADBE Vector Shape - Group");
+        var shapeProp = pathItem.property("ADBE Vector Shape");
+        var pathShape = shapeProp.value;
+        pathShape.vertices = pts;
+        pathShape.closed = false;
+        shapeProp.setValue(pathShape);
+    }
+
+    function addEllipseToVectors(vectors, cx, cy, rx, ry, name) {
+        var el = vectors.addProperty("ADBE Vector Shape - Ellipse");
+        if (name) el.name = name;
+        el.property("ADBE Vector Ellipse Size").setValue([rx * 2, ry * 2]);
+        el.property("ADBE Vector Ellipse Position").setValue([cx, cy]);
+    }
+
+    function addLetterboxMatte(contents, w, h, matteRect) {
+        if (!matteRect) return;
+        var matteGroup = contents.addProperty("ADBE Vector Group");
+        matteGroup.name = "Letterbox Matte";
+        var mv = matteGroup.property("ADBE Vectors Group");
+
+        var outerRect = mv.addProperty("ADBE Vector Shape - Rect");
+        outerRect.name = "Outer Frame";
+        outerRect.property("ADBE Vector Rect Size").setValue([w, h]);
+        outerRect.property("ADBE Vector Rect Position").setValue([w / 2, h / 2]);
+
+        var innerRect = mv.addProperty("ADBE Vector Shape - Rect");
+        innerRect.name = "Safe Cutout";
+        innerRect.property("ADBE Vector Rect Size").setValue([matteRect.w, matteRect.h]);
+        innerRect.property("ADBE Vector Rect Position").setValue([
+            matteRect.x + matteRect.w / 2,
+            matteRect.y + matteRect.h / 2
+        ]);
+
+        var merge = mv.addProperty("ADBE Vector Filter - Merge");
+        merge.property("ADBE Vector Merge Mode").setValue(3); // Subtract
+
+        var fill = mv.addProperty("ADBE Vector Graphic - Fill");
+        fill.property("ADBE Vector Fill Color").setValue([0, 0, 0]);
+        fill.property("ADBE Vector Fill Opacity").setValue(75);
+    }
+
+    function applyStrokeDashes(strokeProp, dashed) {
+        try {
+            var dashes = strokeProp.property("ADBE Vector Stroke Dashes");
+            if (!dashes) return;
+            // Bounded reverse loop (never use while numProperties > 0; AE keeps hidden template slots)
+            if (!dashed) {
+                for (var idx = dashes.numProperties; idx >= 1; idx--) {
+                    try {
+                        var p = dashes.property(idx);
+                        if (p && p.canSetEnabled) {
+                            p.enabled = false;
+                        }
+                        if (p && p.isModified) {
+                            p.remove();
+                        }
+                    } catch (eRem) {}
+                }
+                return;
+            }
+            var d = dashes.addProperty("ADBE Vector Stroke Dash 1");
+            if (d) d.setValue(10);
+            var g = dashes.addProperty("ADBE Vector Stroke Gap 1");
+            if (g) g.setValue(8);
+        } catch (e) {
+            if (Logger) Logger.warn("AEAdapter", "applyStrokeDashes failed", e);
+        }
+    }
+
+    function setStrokePropsRecursive(propGroup, colorRGB, width, dashed) {
+        if (!propGroup || typeof propGroup.numProperties === "undefined" || propGroup.numProperties === null) {
+            return;
+        }
+        var aeColor = ColorHelper.toAEColor(colorRGB);
+        for (var i = 1; i <= propGroup.numProperties; i++) {
+            try {
+                var prop = propGroup.property(i);
+                if (!prop) continue;
+                if (prop.matchName === "ADBE Vector Graphic - Stroke") {
+                    var colorProp = prop.property("ADBE Vector Stroke Color");
+                    var widthProp = prop.property("ADBE Vector Stroke Width");
+                    if (colorProp && colorProp.setValue) colorProp.setValue(aeColor);
+                    if (widthProp && widthProp.setValue) widthProp.setValue(width);
+                    if (typeof dashed === "boolean") {
+                        applyStrokeDashes(prop, dashed);
+                    }
+                } else if (prop instanceof PropertyGroup) {
+                    setStrokePropsRecursive(prop, colorRGB, width, dashed);
+                }
+            } catch (e) {}
+        }
+    }
+
+    function removeGridLayerAndVPs(comp, layer) {
+        var layerName = layer.name;
+        var parsed = parseGridComment(layer);
+        layer.locked = false;
+        layer.remove();
+
+        // Remove any associated perspective VP nulls or overlay labels
+        for (var i = comp.numLayers; i >= 1; i--) {
+            var candidate = comp.layer(i);
+            var cmt = candidate.comment || "";
+            if (parsed && isVPLayer(candidate)) {
+                if (cmt === (VP_COMMENT_PREFIX + parsed.id + "::" + layerName) ||
+                    cmt === (VP_COMMENT_PREFIX + parsed.id)) {
+                    candidate.locked = false;
+                    candidate.remove();
+                }
+            } else if (isLabelLayer(candidate)) {
+                var parts = cmt.split("::");
+                if (parts.length >= 3 && parts[2] === layerName) {
+                    candidate.locked = false;
+                    candidate.remove();
+                }
+            }
+        }
+    }
+
+    function makeUniqueLayerName(comp, baseName) {
+        var exists = false;
+        for (var i = 1; i <= comp.numLayers; i++) {
+            if (comp.layer(i).name === baseName) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) return baseName;
+        var idx = 2;
+        while (idx < 100) {
+            var candidate = baseName + "_" + idx;
+            var taken = false;
+            for (var j = 1; j <= comp.numLayers; j++) {
+                if (comp.layer(j).name === candidate) {
+                    taken = true;
+                    break;
+                }
+            }
+            if (!taken) return candidate;
+            idx++;
+        }
+        return baseName + "_" + (new Date().getTime() % 10000);
+    }
+
+    // =========================================================================
+    // AEAdapter Public API
+    // =========================================================================
+    var AEAdapter = {
+        runUndoable: runUndoable,
+        getActiveComp: getActiveComp,
+        parseGridComment: parseGridComment,
+        isGridLayer: isGridLayer,
+        isVPLayer: isVPLayer,
+        getActiveGridLayers: getActiveGridLayers,
+        getActiveGridIds: getActiveGridIds,
+        getTargetBounds: getTargetBounds,
+        computeLayerCompBounds: computeLayerCompBounds,
+        getLayerPos2D: getLayerPos2D,
+        setStrokePropsRecursive: setStrokePropsRecursive,
+
+        createPerspectiveRig: function(comp, gridDef, bounds, opts) {
+            var desc = GeometryEngine.getGeometry(gridDef.id, bounds.w, bounds.h, {
+                isPreview: false,
+                flipH: !!opts.flipH,
+                flipV: !!opts.flipV,
+                rotationDeg: opts.rotationDeg || 0,
+                pixelAspect: (bounds.isLayer ? 1 : comp.pixelAspect)
+            });
+
+            var shapeName = makeUniqueLayerName(comp, gridDef.layerName);
+            var shapeLayer = comp.layers.addShape();
+            shapeLayer.name = shapeName;
+            shapeLayer.guideLayer = true;
+            shapeLayer.label = 11;
+            shapeLayer.shy = !!opts.shyGrids;
+            shapeLayer.moveToBeginning();
+            shapeLayer.property("ADBE Transform Group").property("ADBE Position").setValue([0, 0]);
+            shapeLayer.property("ADBE Transform Group").property("ADBE Anchor Point").setValue([0, 0]);
+            try { shapeLayer.transform.opacity.setValue(opts.opacity); } catch (e) {}
+
+            var meta = {
+                scope: bounds.isLayer ? "layer" : "comp",
+                bounds: { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h },
+                flipH: !!opts.flipH,
+                flipV: !!opts.flipV,
+                rotationDeg: opts.rotationDeg || 0,
+                isPerspective: true
+            };
+            shapeLayer.comment = COMMENT_PREFIX + gridDef.id + "::" + JSONHelper.stringify(meta);
+
+            var contents = shapeLayer.property("ADBE Root Vectors Group");
+            var group = contents.addProperty("ADBE Vector Group");
+            group.name = "Perspective Rays";
+            var vectors = group.property("ADBE Vectors Group");
+
+            var vpPoints = desc.perspectivePoints || [{ name: "VP1", x: bounds.w / 2, y: bounds.h / 2 }];
+            var vpNames = [];
+
+            for (var i = 0; i < vpPoints.length; i++) {
+                var vp = vpPoints[i];
+                var nullName = makeUniqueLayerName(comp, "SwissGrid_" + vp.name);
+                var vpNull = comp.layers.addNull();
+                vpNull.name = nullName;
+                vpNull.guideLayer = true;
+                vpNull.label = 11;
+                vpNull.shy = !!opts.shyGrids;
+                vpNull.comment = VP_COMMENT_PREFIX + gridDef.id + "::" + shapeName;
+                vpNull.transform.anchorPoint.setValue([50, 50]);
+                vpNull.transform.position.setValue([bounds.x + vp.x, bounds.y + vp.y]);
+                vpNull.moveBefore(shapeLayer);
+                vpNames.push(nullName);
+            }
+
+            // Horizon line expression
+            if (vpNames.length >= 2) {
+                addLineToVectors(
+                    vectors,
+                    bounds.x, bounds.y + (desc.horizonY || bounds.h * 0.5),
+                    bounds.x + bounds.w, bounds.y + (desc.horizonY || bounds.h * 0.5),
+                    ExpressionBuilder.buildPerspectiveHorizonExpr(vpNames[0], vpNames[1])
+                );
+            } else {
+                addLineToVectors(
+                    vectors,
+                    bounds.x, bounds.y + (desc.horizonY || bounds.h * 0.5),
+                    bounds.x + bounds.w, bounds.y + (desc.horizonY || bounds.h * 0.5),
+                    ExpressionBuilder.buildPerspectiveHorizonExpr(vpNames[0], null)
+                );
+            }
+
+            // Dynamic rays per vanishing point
+            var raysPerVP = (vpNames.length === 1) ? 16 : 12;
+            var step = (Math.PI * 2) / raysPerVP;
+            for (var v = 0; v < vpNames.length; v++) {
+                var vpLayerName = vpNames[v];
+                var vpx = bounds.x + vpPoints[v].x;
+                var vpy = bounds.y + vpPoints[v].y;
+                var len = Math.sqrt(comp.width * comp.width + comp.height * comp.height);
+                for (var r = 0; r < raysPerVP; r++) {
+                    var ang = r * step;
+                    addLineToVectors(
+                        vectors,
+                        vpx, vpy,
+                        vpx + Math.cos(ang) * len,
+                        vpy + Math.sin(ang) * len,
+                        ExpressionBuilder.buildPerspectiveRayExpr(vpLayerName, ang)
+                    );
+                }
+            }
+
+            var stroke = vectors.addProperty("ADBE Vector Graphic - Stroke");
+            stroke.name = "MyGridStroke";
+            stroke.property("ADBE Vector Stroke Color").setValue(ColorHelper.toAEColor(opts.color));
+            stroke.property("ADBE Vector Stroke Width").setValue(opts.width);
+            applyStrokeDashes(stroke, !!opts.dashed);
+
+            shapeLayer.locked = true;
+            if (opts.shyGrids) comp.hideShyLayers = true;
+            return shapeLayer;
+        },
+
+        createShapeGridFromDescriptor: function(comp, id, layerName, displayName, desc, bounds, opts, gridDef) {
+            var finalName = (opts.mode === "stack") ? makeUniqueLayerName(comp, layerName) : layerName;
+            var shapeLayer = comp.layers.addShape();
+            shapeLayer.name = finalName;
+            shapeLayer.guideLayer = true;
+            shapeLayer.label = 11;
+            shapeLayer.shy = !!opts.shyGrids;
+            shapeLayer.moveToBeginning();
+
+            shapeLayer.property("ADBE Transform Group").property("ADBE Position").setValue([bounds.x, bounds.y]);
+            shapeLayer.property("ADBE Transform Group").property("ADBE Anchor Point").setValue([0, 0]);
+            try { shapeLayer.transform.opacity.setValue(opts.opacity); } catch (e) {}
+
+            var useResponsive = !!(opts.responsiveMode && gridDef && gridDef.supportsResponsive && !bounds.isLayer);
+            var meta = {
+                scope: bounds.isLayer ? "layer" : "comp",
+                bounds: { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h },
+                flipH: !!opts.flipH,
+                flipV: !!opts.flipV,
+                rotationDeg: opts.rotationDeg || 0,
+                isResponsive: useResponsive,
+                customParams: opts.customParams || null
+            };
+            shapeLayer.comment = COMMENT_PREFIX + id + "::" + JSONHelper.stringify(meta);
+
+            var contents = shapeLayer.property("ADBE Root Vectors Group");
+
+            // Optional Letterbox Matte
+            if (opts.letterboxMatte && desc.matteRect) {
+                addLetterboxMatte(contents, bounds.w, bounds.h, desc.matteRect);
+            }
+
+            if (useResponsive) {
+                ExpressionBuilder.attachResponsiveSliders(shapeLayer, gridDef, opts);
+                var group = contents.addProperty("ADBE Vector Group");
+                group.name = "Grid Lines";
+                var vectors = group.property("ADBE Vectors Group");
+                var i;
+                if (desc.lines) {
+                    for (i = 0; i < desc.lines.length; i++) {
+                        var ln = desc.lines[i];
+                        var expr = AEAdapter.getResponsiveExprForLine(gridDef, ln, bounds.w, bounds.h, i);
+                        addLineToVectors(vectors, ln[0], ln[1], ln[2], ln[3], expr);
+                    }
+                }
+                var stroke = vectors.addProperty("ADBE Vector Graphic - Stroke");
+                stroke.name = "MyGridStroke";
+                stroke.property("ADBE Vector Stroke Color").setValue(ColorHelper.toAEColor(opts.color));
+                stroke.property("ADBE Vector Stroke Width").setValue(opts.width);
+                applyStrokeDashes(stroke, !!opts.dashed);
+                if (S.RenderStyling) {
+                    S.RenderStyling.applyLayerProperties(shapeLayer, opts);
+                }
+                shapeLayer.locked = !opts.renderableMode;
+            } else if (S.RenderStyling) {
+                S.RenderStyling.populateGridLayer(comp, shapeLayer, id, desc, bounds, opts);
+            } else {
+                var fallbackGroup = contents.addProperty("ADBE Vector Group");
+                fallbackGroup.name = "Grid Lines";
+                var fbVec = fallbackGroup.property("ADBE Vectors Group");
+                var k;
+                if (desc.lines) {
+                    for (k = 0; k < desc.lines.length; k++) {
+                        addLineToVectors(fbVec, desc.lines[k][0], desc.lines[k][1], desc.lines[k][2], desc.lines[k][3], null);
+                    }
+                }
+                var fbStroke = fbVec.addProperty("ADBE Vector Graphic - Stroke");
+                fbStroke.name = "MyGridStroke";
+                fbStroke.property("ADBE Vector Stroke Color").setValue(ColorHelper.toAEColor(opts.color));
+                fbStroke.property("ADBE Vector Stroke Width").setValue(opts.width);
+                applyStrokeDashes(fbStroke, !!opts.dashed);
+                shapeLayer.locked = true;
+            }
+
+            if (opts.shyGrids) comp.hideShyLayers = true;
+            return shapeLayer;
+        },
+
+        getResponsiveExprForLine: function(gridDef, ln, w, h, lineIndex) {
+            var isHoriz = Math.abs(ln[1] - ln[3]) < 0.01 && Math.abs(ln[0] - ln[2]) > 0.01;
+            var isVert = Math.abs(ln[0] - ln[2]) < 0.01 && Math.abs(ln[1] - ln[3]) > 0.01;
+            if (!isHoriz && !isVert) return null;
+
+            var gid = gridDef ? gridDef.id : "";
+            var isColGrid = (gid.indexOf("column") === 0);
+            var isRowGrid = (gid.indexOf("row") === 0 && gid !== "rowgolden");
+
+            if (isColGrid && isVert && typeof lineIndex === "number") {
+                var colCnt = parseInt(gid.replace("column", ""), 10) || 1;
+                var posExpr;
+                if (lineIndex === 0) {
+                    posExpr = "m";
+                } else if (lineIndex === 1) {
+                    posExpr = "w - m";
+                } else {
+                    var innerIdx = lineIndex - 2;
+                    var colIdx = Math.floor(innerIdx / 2) + 1;
+                    var isLeftEdge = (innerIdx % 2 === 1);
+                    var colNum = isLeftEdge ? colIdx : (colIdx - 1);
+                    posExpr = isLeftEdge
+                        ? ("m + " + colNum + " * (colW + g)")
+                        : ("m + " + colNum + " * (colW + g) + colW");
+                }
+                return [
+                    "var w = thisComp.width; var h = thisComp.height;",
+                    "var base = Math.min(w, h);",
+                    "var m = base * (Math.max(0, effect('Margin %')('Slider').value) / 100);",
+                    "var cnt = " + colCnt + ";",
+                    "var g = (cnt <= 1) ? 0 : base * (Math.max(0, effect('Gutter %')('Slider').value) / 100);",
+                    "var colW = (w - m * 2 - g * (cnt - 1)) / cnt;",
+                    "var x = " + posExpr + ";",
+                    "if (effect('Flip H')('Checkbox').value) x = w - x;",
+                    "createPath([[x, 0], [x, h]], [], [], false);"
+                ].join("\n");
+            }
+
+            if (isRowGrid && isHoriz && typeof lineIndex === "number") {
+                var rowCnt = parseInt(gid.replace("row", ""), 10) || 1;
+                var rPosExpr;
+                if (lineIndex === 0) {
+                    rPosExpr = "m";
+                } else if (lineIndex === 1) {
+                    rPosExpr = "h - m";
+                } else {
+                    var rInnerIdx = lineIndex - 2;
+                    var rIdx = Math.floor(rInnerIdx / 2) + 1;
+                    var isTopEdge = (rInnerIdx % 2 === 1);
+                    var rowNum = isTopEdge ? rIdx : (rIdx - 1);
+                    rPosExpr = isTopEdge
+                        ? ("m + " + rowNum + " * (rowH + g)")
+                        : ("m + " + rowNum + " * (rowH + g) + rowH");
+                }
+                return [
+                    "var w = thisComp.width; var h = thisComp.height;",
+                    "var base = Math.min(w, h);",
+                    "var m = base * (Math.max(0, effect('Margin %')('Slider').value) / 100);",
+                    "var cnt = " + rowCnt + ";",
+                    "var g = (cnt <= 1) ? 0 : base * (Math.max(0, effect('Gutter %')('Slider').value) / 100);",
+                    "var rowH = (h - m * 2 - g * (cnt - 1)) / cnt;",
+                    "var y = " + rPosExpr + ";",
+                    "if (effect('Flip V')('Checkbox').value) y = h - y;",
+                    "createPath([[0, y], [w, y]], [], [], false);"
+                ].join("\n");
+            }
+
+            if (isHoriz) {
+                var yNorm = (ln[1] / h).toFixed(6);
+                return [
+                    "var w = thisComp.width; var h = thisComp.height;",
+                    "var fv = effect('Flip V')('Checkbox').value;",
+                    "var t = " + yNorm + ";",
+                    "var y = (fv ? (1 - t) : t) * h;",
+                    "createPath([[0, y], [w, y]], [], [], false);"
+                ].join("\n");
+            }
+            var xNorm = (ln[0] / w).toFixed(6);
+            return [
+                "var w = thisComp.width; var h = thisComp.height;",
+                "var fh = effect('Flip H')('Checkbox').value;",
+                "var t = " + xNorm + ";",
+                "var x = (fh ? (1 - t) : t) * w;",
+                "createPath([[x, 0], [x, h]], [], [], false);"
+            ].join("\n");
+        },
+
+        toggleGrid: function(comp, id, opts) {
+            var gridDef = GridRegistry.get(id);
+            if (!gridDef) return null;
+            if (Logger) Logger.aeEvent("TOGGLE_GRID", "id=" + id + " mode=" + opts.mode + " scope=" + opts.scope + " matte=" + opts.letterboxMatte + " resp=" + opts.responsiveMode);
+
+            return runUndoable("Swiss Grid: " + gridDef.displayName, function() {
+                var existing = getActiveGridLayers(comp);
+                var matchingLayers = [];
+                for (var i = 0; i < existing.length; i++) {
+                    if (existing[i].id === id) {
+                        matchingLayers.push(existing[i].layer);
+                    }
+                }
+
+                // In Solo mode: if clicked grid already exists, toggle it OFF;
+                // otherwise remove all other tagged grids before creating this one.
+                if (opts.mode === "solo") {
+                    if (matchingLayers.length > 0) {
+                        for (var m = 0; m < matchingLayers.length; m++) {
+                            removeGridLayerAndVPs(comp, matchingLayers[m]);
+                        }
+                        if (Logger) Logger.aeEvent("GRID_REMOVED", id + " (solo toggle off)");
+                        return { action: "removed", id: id };
+                    }
+                    for (var k = 0; k < existing.length; k++) {
+                        removeGridLayerAndVPs(comp, existing[k].layer);
+                    }
+                } else {
+                    // Stack mode: toggle off if exact same id exists
+                    if (matchingLayers.length > 0 && !opts.forceAdd) {
+                        for (var s = 0; s < matchingLayers.length; s++) {
+                            removeGridLayerAndVPs(comp, matchingLayers[s]);
+                        }
+                        if (Logger) Logger.aeEvent("GRID_REMOVED", id + " (stack toggle off)");
+                        return { action: "removed", id: id };
+                    }
+                }
+
+                var bounds = getTargetBounds(comp, opts.scope || "comp");
+                if (!bounds) {
+                    if (Logger) Logger.aeEvent("GRID_CANCELLED", id + " (no target bounds)");
+                    return { action: "cancelled" };
+                }
+
+                if (gridDef.isPerspective) {
+                    AEAdapter.createPerspectiveRig(comp, gridDef, bounds, opts);
+                } else {
+                    var desc = GeometryEngine.getGeometry(id, bounds.w, bounds.h, {
+                        isPreview: false,
+                        flipH: !!opts.flipH,
+                        flipV: !!opts.flipV,
+                        rotationDeg: opts.rotationDeg || 0,
+                        pixelAspect: (bounds.isLayer ? 1 : comp.pixelAspect)
+                    });
+                    AEAdapter.createShapeGridFromDescriptor(
+                        comp, gridDef.id, gridDef.layerName, gridDef.displayName,
+                        desc, bounds, opts, gridDef
+                    );
+                }
+                if (Logger) Logger.aeEvent("GRID_CREATED", id + " bounds=" + Math.round(bounds.w) + "x" + Math.round(bounds.h));
+                return { action: "created", id: id };
+            });
+        },
+
+        updateAllActiveStyles: function(comp, styleOpts) {
+            if (!comp) return;
+            if (S.RenderStyling) {
+                S.RenderStyling.updateAllActiveStyles(comp, styleOpts);
+                return;
+            }
+            var layers = getActiveGridLayers(comp);
+            if (layers.length === 0) return;
+
+            runUndoable("Update Swiss Grid Style", function() {
+                for (var i = 0; i < layers.length; i++) {
+                    var lay = layers[i].layer;
+                    var wasLocked = lay.locked;
+                    if (wasLocked) lay.locked = false;
+                    try {
+                        var contents = lay.property("ADBE Root Vectors Group");
+                        if (contents) {
+                            setStrokePropsRecursive(contents, styleOpts.color, styleOpts.width, styleOpts.dashed);
+                        }
+                        if (typeof styleOpts.opacity === "number") {
+                            lay.transform.opacity.setValue(styleOpts.opacity);
+                        }
+                    } catch (e) {}
+                    if (wasLocked) lay.locked = true;
+                }
+            });
+        },
+
+        clearAllGuides: function(comp, preserveCache) {
+            if (!comp) return;
+            if (!preserveCache) {
+                delete _hiddenGuidesByComp[getCompGuideKey(comp)];
+            }
+            if (comp.guides) {
+                while (comp.guides.length > 0) {
+                    try { comp.removeGuide(0); } catch (e) { break; }
+                }
+            }
+        },
+
+        toggleGuidesVisibility: function(comp) {
+            if (!comp) return true;
+            if (typeof comp.addGuide !== "function") {
+                alert("Native AE Ruler Guides require After Effects 16.1 (CC 2019) or later.");
+                return true;
+            }
+            var key = getCompGuideKey(comp);
+            var current = comp.guides;
+            if (current && current.length > 0) {
+                var saved = [];
+                for (var i = 0; i < current.length; i++) {
+                    var g = current[i];
+                    var orient = (typeof g.orientationType !== "undefined") ? g.orientationType : g.orientation;
+                    saved.push({ orientationType: orient, position: g.position });
+                }
+                _hiddenGuidesByComp[key] = saved;
+                runUndoable("Hide Ruler Guides", function() {
+                    AEAdapter.clearAllGuides(comp, true);
+                });
+                if (Logger) Logger.aeEvent("GUIDES_HIDDEN", "count=" + saved.length);
+                return false;
+            }
+
+            var cached = _hiddenGuidesByComp[key];
+            if (cached && cached.length > 0) {
+                runUndoable("Show Ruler Guides", function() {
+                    for (var j = 0; j < cached.length; j++) {
+                        try { comp.addGuide(cached[j].orientationType, cached[j].position); } catch (eAdd) {}
+                    }
+                });
+                delete _hiddenGuidesByComp[key];
+                if (Logger) Logger.aeEvent("GUIDES_SHOWN", "count=" + cached.length);
+                return true;
+            }
+
+            if (Logger) Logger.aeEvent("GUIDES_TOGGLE_EMPTY", "no guides to toggle");
+            return true;
+        },
+
+        applyNativeGuidesFromDescriptor: function(comp, desc, offsetX, offsetY, clearFirst) {
+            if (!comp) return false;
+            if (typeof comp.addGuide !== "function") {
+                alert("Native AE Ruler Guides require After Effects 16.1 (CC 2019) or later.");
+                return false;
+            }
+            var ox = offsetX || 0;
+            var oy = offsetY || 0;
+            runUndoable("Apply Swiss Ruler Guides", function() {
+                if (clearFirst !== false) {
+                    AEAdapter.clearAllGuides(comp);
+                }
+                var vList = desc.guidesV || [];
+                var hList = desc.guidesH || [];
+                for (var i = 0; i < vList.length; i++) {
+                    try { comp.addGuide(1, ox + vList[i]); } catch (eV) {}
+                }
+                for (var j = 0; j < hList.length; j++) {
+                    try { comp.addGuide(0, oy + hList[j]); } catch (eH) {}
+                }
+            });
+            return true;
+        },
+
+        applyNativeGuides: function(comp, id, opts) {
+            if (!comp) return false;
+            var gridDef = GridRegistry.get(id);
+            if (!gridDef || !gridDef.supportsGuides) return false;
+            if (typeof comp.addGuide !== "function") {
+                alert("Native AE Ruler Guides require After Effects 16.1 (CC 2019) or later.");
+                return false;
+            }
+            var bounds = getTargetBounds(comp, opts.scope || "comp");
+            if (!bounds) return false;
+
+            var desc = GeometryEngine.getGeometry(id, bounds.w, bounds.h, {
+                isPreview: false,
+                flipH: !!opts.flipH,
+                flipV: !!opts.flipV,
+                rotationDeg: opts.rotationDeg || 0,
+                pixelAspect: (bounds.isLayer ? 1 : comp.pixelAspect)
+            });
+            return AEAdapter.applyNativeGuidesFromDescriptor(comp, desc, bounds.x, bounds.y, true);
+        },
+
+        toggleAllGridsVisibility: function(comp) {
+            if (!comp) return true;
+            var layers = getActiveGridLayers(comp);
+            if (layers.length === 0) return true;
+
+            var anyVisible = false;
+            for (var i = 0; i < layers.length; i++) {
+                if (layers[i].layer.enabled) {
+                    anyVisible = true;
+                    break;
+                }
+            }
+            var targetVis = !anyVisible;
+            runUndoable("Toggle Swiss Grids Visibility", function() {
+                for (var j = 0; j < layers.length; j++) {
+                    var lay = layers[j].layer;
+                    var wasLocked = lay.locked;
+                    if (wasLocked) lay.locked = false;
+                    lay.enabled = targetVis;
+                    if (wasLocked) lay.locked = true;
+                }
+                for (var k = 1; k <= comp.numLayers; k++) {
+                    var l = comp.layer(k);
+                    if (isVPLayer(l) || isLabelLayer(l)) {
+                        var wl = l.locked;
+                        if (wl) l.locked = false;
+                        l.enabled = targetVis;
+                        if (wl) l.locked = true;
+                    }
+                }
+            });
+            return targetVis;
+        },
+
+        setAllGridsShy: function(comp, isShy) {
+            if (!comp) return;
+            runUndoable("Toggle Swiss Grids Shy", function() {
+                var layers = getActiveGridLayers(comp);
+                for (var i = 0; i < layers.length; i++) {
+                    var lay = layers[i].layer;
+                    var wasLocked = lay.locked;
+                    if (wasLocked) lay.locked = false;
+                    lay.shy = !!isShy;
+                    if (wasLocked) lay.locked = true;
+                }
+                for (var k = 1; k <= comp.numLayers; k++) {
+                    var l = comp.layer(k);
+                    if (isVPLayer(l) || isLabelLayer(l)) {
+                        var wl = l.locked;
+                        if (wl) l.locked = false;
+                        l.shy = !!isShy;
+                        if (wl) l.locked = true;
+                    }
+                }
+                comp.hideShyLayers = !!isShy;
+            });
+        },
+
+        clearAllGrids: function(comp) {
+            if (!comp) return 0;
+            var layers = getActiveGridLayers(comp);
+            var vpCount = 0;
+            for (var v = 1; v <= comp.numLayers; v++) {
+                var cl = comp.layer(v);
+                if (isVPLayer(cl) || isLabelLayer(cl)) vpCount++;
+            }
+            if (layers.length === 0 && vpCount === 0) return 0;
+
+            runUndoable("Clear All Swiss Grids", function() {
+                for (var i = comp.numLayers; i >= 1; i--) {
+                    var lay = comp.layer(i);
+                    if (isGridLayer(lay) || isVPLayer(lay) || isLabelLayer(lay)) {
+                        lay.locked = false;
+                        lay.remove();
+                    }
+                }
+            });
+            return layers.length;
+        },
+
+        tryRunHeadlessCommand: function(thisObj) {
+            var cmd = null;
+            if (typeof $.global.__SWISS_GRID_CMD__ === "string" && $.global.__SWISS_GRID_CMD__.length > 0) {
+                cmd = $.global.__SWISS_GRID_CMD__;
+                $.global.__SWISS_GRID_CMD__ = null;
+            } else if (typeof thisObj === "string" && thisObj.length > 0) {
+                cmd = thisObj;
+            }
+            if (!cmd) return false;
+
+            var comp = getActiveComp();
+            var state = S.Storage.load();
+            var opts = {
+                color: state.activeColor,
+                width: state.strokeWidth,
+                opacity: state.opacity,
+                dashed: state.dashed,
+                letterboxMatte: state.letterboxMatte,
+                responsiveMode: state.responsiveMode,
+                shyGrids: state.shyGrids,
+                mode: state.mode,
+                scope: state.scope,
+                flipH: state.flipH,
+                flipV: state.flipV,
+                rotationDeg: state.rotationDeg
+            };
+
+            if (cmd === "clear:grids") {
+                if (comp) AEAdapter.clearAllGrids(comp);
+                return true;
+            }
+            if (cmd === "clear:guides") {
+                if (comp) runUndoable("Clear All Guides", function() { AEAdapter.clearAllGuides(comp); });
+                return true;
+            }
+            if (cmd === "toggle:visibility") {
+                if (comp) AEAdapter.toggleAllGridsVisibility(comp);
+                return true;
+            }
+            if (cmd === "snap:pos" && S.SnapEngine) {
+                if (comp) S.SnapEngine.snapSelectedPosition(comp);
+                return true;
+            }
+            if (cmd === "snap:fit" && S.SnapEngine) {
+                if (comp) S.SnapEngine.fitSelectedToCell(comp);
+                return true;
+            }
+            if (StringHelper.startsWith(cmd, "grid:")) {
+                var gid = cmd.substring(5);
+                if (comp) AEAdapter.toggleGrid(comp, gid, opts);
+                return true;
+            }
+            if (StringHelper.startsWith(cmd, "guide:")) {
+                var guid = cmd.substring(6);
+                if (comp) AEAdapter.applyNativeGuides(comp, guid, opts);
+                return true;
+            }
+            return false;
+        }
+    };
+
+    S.ExpressionBuilder = ExpressionBuilder;
+    S.AEAdapter = AEAdapter;
+    AEAdapter.isLabelLayer = isLabelLayer;
+})(SwissStudio);

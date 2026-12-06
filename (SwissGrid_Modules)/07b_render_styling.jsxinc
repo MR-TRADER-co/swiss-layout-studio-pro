@@ -1,0 +1,665 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 07b_render_styling.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 07b_render_styling.jsxinc
+ * Advanced Styling, Major/Minor Hierarchy, Figma Tint Fill, Blend Modes,
+ * Line Style Presets, Geometry Modifiers (Corner Radius & Global Skew),
+ * Renderable Mode, Trim Paths Animation & Optional Overlay Labels.
+ */
+(function(S) {
+    var Utils = S.Utils;
+    var ColorHelper = Utils.ColorHelper;
+    var StringHelper = Utils.StringHelper;
+    var JSONHelper = Utils.JSONHelper;
+    var GridRegistry = S.GridRegistry;
+    var GeometryEngine = S.GeometryEngine;
+    var AEAdapter = S.AEAdapter;
+    var Logger = S.Logger;
+
+    var LABEL_COMMENT_PREFIX = "SWISS_GRID_LABEL::";
+
+    function resolveBlendingMode(name) {
+        if (typeof BlendingMode === "undefined") return null;
+        if (name === "Difference") return BlendingMode.DIFFERENCE;
+        if (name === "Exclusion") return BlendingMode.EXCLUSION;
+        if (name === "Overlay") return BlendingMode.OVERLAY;
+        if (name === "Screen") return BlendingMode.SCREEN;
+        if (name === "Multiply") return BlendingMode.MULTIPLY;
+        return BlendingMode.NORMAL;
+    }
+
+    function applyStrokeStyle(strokeProp, colorRGB, width, opacityPct, lineStyle, isDashedOverride) {
+        if (!strokeProp) return;
+        try {
+            var colorProp = strokeProp.property("ADBE Vector Stroke Color");
+            var widthProp = strokeProp.property("ADBE Vector Stroke Width");
+            var opProp = strokeProp.property("ADBE Vector Stroke Opacity");
+            var capProp = strokeProp.property("ADBE Vector Stroke Line Cap");
+
+            if (colorProp && colorProp.setValue) colorProp.setValue(ColorHelper.toAEColor(colorRGB));
+            if (widthProp && widthProp.setValue) widthProp.setValue(Math.max(0.25, width));
+            if (opProp && opProp.setValue) opProp.setValue(opacityPct);
+
+            var isDotted = (lineStyle === "Dotted Round");
+            var isDashed = (lineStyle === "Dashed") || !!isDashedOverride;
+
+            if (capProp && capProp.setValue) {
+                capProp.setValue(isDotted ? 2 : 1); // 2 = Round Cap, 1 = Butt Cap
+            }
+
+            var dashes = strokeProp.property("ADBE Vector Stroke Dashes");
+            if (dashes) {
+                // Bounded reverse loop Ã¢â‚¬â€ never while(numProperties > 0)
+                for (var idx = dashes.numProperties; idx >= 1; idx--) {
+                    try {
+                        var p = dashes.property(idx);
+                        if (p && p.canSetEnabled) p.enabled = false;
+                        if (p && p.isModified) p.remove();
+                    } catch (eRem) {}
+                }
+                if (isDotted) {
+                    var dDot = dashes.addProperty("ADBE Vector Stroke Dash 1");
+                    if (dDot) dDot.setValue(0.5);
+                    var gDot = dashes.addProperty("ADBE Vector Stroke Gap 1");
+                    if (gDot) gDot.setValue(Math.max(4, width * 2.5));
+                } else if (isDashed) {
+                    var dDash = dashes.addProperty("ADBE Vector Stroke Dash 1");
+                    if (dDash) dDash.setValue(10);
+                    var gDash = dashes.addProperty("ADBE Vector Stroke Gap 1");
+                    if (gDash) gDash.setValue(8);
+                }
+            }
+        } catch (e) {
+            if (Logger) Logger.warn("RenderStyling", "applyStrokeStyle error", e);
+        }
+    }
+
+    function applyRoundCornersToGroup(vecGroup, radiusPx) {
+        if (!vecGroup) return;
+        try {
+            var vectors = vecGroup.property("ADBE Vectors Group");
+            if (!vectors) return;
+            var existingRC = null;
+            for (var i = 1; i <= vectors.numProperties; i++) {
+                if (vectors.property(i).matchName === "ADBE Vector Filter - RC") {
+                    existingRC = vectors.property(i);
+                    break;
+                }
+            }
+            if (radiusPx > 0) {
+                if (!existingRC) existingRC = vectors.addProperty("ADBE Vector Filter - RC");
+                existingRC.property("ADBE Vector RoundCorner Radius").setValue(radiusPx);
+            } else if (existingRC) {
+                existingRC.remove();
+            }
+        } catch (e) {}
+    }
+
+    function addLineSegment(vectors, x1, y1, x2, y2) {
+        var pathItem = vectors.addProperty("ADBE Vector Shape - Group");
+        var shapeProp = pathItem.property("ADBE Vector Shape");
+        var pathShape = shapeProp.value;
+        pathShape.vertices = [[x1, y1], [x2, y2]];
+        pathShape.closed = false;
+        shapeProp.setValue(pathShape);
+    }
+
+    function addPolylineShape(vectors, pts) {
+        if (!pts || pts.length < 2) return;
+        var pathItem = vectors.addProperty("ADBE Vector Shape - Group");
+        var shapeProp = pathItem.property("ADBE Vector Shape");
+        var pathShape = shapeProp.value;
+        pathShape.vertices = pts;
+        pathShape.closed = false;
+        shapeProp.setValue(pathShape);
+    }
+
+    function addRectShape(vectors, x, y, w, h, radius) {
+        var r = vectors.addProperty("ADBE Vector Shape - Rect");
+        r.property("ADBE Vector Rect Size").setValue([w, h]);
+        r.property("ADBE Vector Rect Position").setValue([x + w * 0.5, y + h * 0.5]);
+        if (radius > 0) {
+            r.property("ADBE Vector Rect Roundness").setValue(radius);
+        }
+    }
+
+    function addEllipseShape(vectors, cx, cy, rx, ry) {
+        var el = vectors.addProperty("ADBE Vector Shape - Ellipse");
+        el.property("ADBE Vector Ellipse Size").setValue([rx * 2, ry * 2]);
+        el.property("ADBE Vector Ellipse Position").setValue([cx, cy]);
+    }
+
+    function addArcShape(vectors, arc) {
+        var segs = arc.segments || 16;
+        var rx = (typeof arc.rx === "number") ? arc.rx : arc.r;
+        var ry = (typeof arc.ry === "number") ? arc.ry : arc.r;
+        var pts = [];
+        for (var s = 0; s <= segs; s++) {
+            var theta = arc.startAngle + (arc.endAngle - arc.startAngle) * (s / segs);
+            pts.push([arc.cx + rx * Math.cos(theta), arc.cy + ry * Math.sin(theta)]);
+        }
+        addPolylineShape(vectors, pts);
+    }
+
+    // Split lines into Major (borders/center) vs Minor (inner subdivisions) when minorLines is empty
+    function classifyLines(desc, w, h) {
+        var major = [];
+        var minor = [];
+        var i;
+
+        if (desc.minorLines && desc.minorLines.length > 0) {
+            for (i = 0; i < (desc.lines || []).length; i++) major.push(desc.lines[i]);
+            for (i = 0; i < desc.minorLines.length; i++) minor.push(desc.minorLines[i]);
+            return { major: major, minor: minor };
+        }
+
+        var lines = desc.lines || [];
+        if (lines.length <= 4) {
+            return { major: lines, minor: [] };
+        }
+
+        function isBorderOrCenter(ln) {
+            var eps = 1.5;
+            var isV = Math.abs(ln[0] - ln[2]) < eps;
+            var isH = Math.abs(ln[1] - ln[3]) < eps;
+            if (isV) {
+                if (ln[0] < w * 0.08 || ln[0] > w * 0.92 || Math.abs(ln[0] - w * 0.5) < eps) return true;
+            }
+            if (isH) {
+                if (ln[1] < h * 0.08 || ln[1] > h * 0.92 || Math.abs(ln[1] - h * 0.5) < eps) return true;
+            }
+            return false;
+        }
+
+        for (i = 0; i < lines.length; i++) {
+            if (isBorderOrCenter(lines[i])) major.push(lines[i]);
+            else minor.push(lines[i]);
+        }
+        if (major.length === 0) {
+            major = minor;
+            minor = [];
+        }
+        return { major: major, minor: minor };
+    }
+
+    // Convert boxes/lines into sleek Corner Brackets Only
+    function convertLinesToBrackets(lines, rects, w, h) {
+        var out = [];
+        var i;
+        if (rects && rects.length > 0) {
+            for (i = 0; i < rects.length; i++) {
+                var rc = rects[i];
+                var arm = Math.max(6, Math.min(rc.w, rc.h) * 0.16);
+                out.push([rc.x, rc.y, rc.x + arm, rc.y], [rc.x, rc.y, rc.x, rc.y + arm]);
+                out.push([rc.x + rc.w, rc.y, rc.x + rc.w - arm, rc.y], [rc.x + rc.w, rc.y, rc.x + rc.w, rc.y + arm]);
+                out.push([rc.x, rc.y + rc.h, rc.x + arm, rc.y + rc.h], [rc.x, rc.y + rc.h, rc.x, rc.y + rc.h - arm]);
+                out.push([rc.x + rc.w, rc.y + rc.h, rc.x + rc.w - arm, rc.y + rc.h], [rc.x + rc.w, rc.y + rc.h, rc.x + rc.w, rc.y + rc.h - arm]);
+            }
+            return out;
+        }
+        var segLen = Math.max(8, Math.min(w, h) * 0.06);
+        for (i = 0; i < lines.length; i++) {
+            var ln = lines[i];
+            var dx = ln[2] - ln[0];
+            var dy = ln[3] - ln[1];
+            var dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist <= segLen * 2.4) {
+                out.push(ln);
+            } else {
+                var ux = dx / dist, uy = dy / dist;
+                out.push([ln[0], ln[1], ln[0] + ux * segLen, ln[1] + uy * segLen]);
+                out.push([ln[2] - ux * segLen, ln[3] - uy * segLen, ln[2], ln[3]]);
+            }
+        }
+        return out;
+    }
+
+    // Convert lines into short Edge Ticks Only along perimeter endpoints
+    function convertLinesToEdgeTicks(lines, rects, w, h) {
+        var out = [];
+        var tick = Math.max(6, Math.min(w, h) * 0.03);
+        var i;
+        for (i = 0; i < lines.length; i++) {
+            var ln = lines[i];
+            var dx = ln[2] - ln[0];
+            var dy = ln[3] - ln[1];
+            var dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < 1) continue;
+            var ux = dx / dist, uy = dy / dist;
+            var len = Math.min(tick, dist * 0.35);
+            out.push([ln[0], ln[1], ln[0] + ux * len, ln[1] + uy * len]);
+            out.push([ln[2] - ux * len, ln[3] - uy * len, ln[2], ln[3]]);
+        }
+        if (rects && rects.length > 0) {
+            for (i = 0; i < rects.length; i++) {
+                var rc = rects[i];
+                var t = Math.min(tick, Math.min(rc.w, rc.h) * 0.25);
+                out.push([rc.x + rc.w * 0.5 - t * 0.5, rc.y, rc.x + rc.w * 0.5 + t * 0.5, rc.y]);
+                out.push([rc.x + rc.w * 0.5 - t * 0.5, rc.y + rc.h, rc.x + rc.w * 0.5 + t * 0.5, rc.y + rc.h]);
+                out.push([rc.x, rc.y + rc.h * 0.5 - t * 0.5, rc.x, rc.y + rc.h * 0.5 + t * 0.5]);
+                out.push([rc.x + rc.w, rc.y + rc.h * 0.5 - t * 0.5, rc.x + rc.w, rc.y + rc.h * 0.5 + t * 0.5]);
+            }
+        }
+        return out;
+    }
+
+    function deriveTintRects(desc, w, h) {
+        var out = [];
+        var i;
+        if (desc.rects && desc.rects.length > 0) {
+            for (i = 0; i < desc.rects.length; i++) {
+                if (desc.rects[i].isTintZone || desc.rects.length > 0) {
+                    out.push(desc.rects[i]);
+                }
+            }
+            return out;
+        }
+        if (desc.matteRect) {
+            out.push({ x: desc.matteRect.x, y: desc.matteRect.y, w: desc.matteRect.w, h: desc.matteRect.h, radius: 0 });
+            return out;
+        }
+        if (desc.snapCells && desc.snapCells.xBounds && desc.snapCells.xBounds.length >= 2) {
+            var xs = desc.snapCells.xBounds;
+            var ys = (desc.snapCells.yBounds && desc.snapCells.yBounds.length >= 2) ? desc.snapCells.yBounds : [0, h];
+            var y0 = ys[0], yH = ys[ys.length - 1] - ys[0];
+            // Create alternating or column tint strips (skip narrow gutter strips)
+            var minColW = w * 0.045;
+            for (i = 0; i < xs.length - 1; i++) {
+                var cw = xs[i + 1] - xs[i];
+                if (cw >= minColW) {
+                    out.push({ x: xs[i], y: y0, w: cw, h: yH, radius: 0 });
+                }
+            }
+        }
+        return out;
+    }
+
+    function buildTintFillGroup(rootVectors, desc, w, h, opts) {
+        if (!opts.tintEnabled) return;
+        var zones = deriveTintRects(desc, w, h);
+        if (zones.length === 0) return;
+
+        var tintGrp = rootVectors.addProperty("ADBE Vector Group");
+        tintGrp.name = "Tint Fill";
+        var tv = tintGrp.property("ADBE Vectors Group");
+        for (var i = 0; i < zones.length; i++) {
+            var z = zones[i];
+            var rad = Math.max(z.radius || 0, opts.cornerRadius || 0);
+            addRectShape(tv, z.x, z.y, z.w, z.h, rad);
+        }
+        var fill = tv.addProperty("ADBE Vector Graphic - Fill");
+        fill.name = "TintFillColor";
+        fill.property("ADBE Vector Fill Color").setValue(ColorHelper.toAEColor(opts.color));
+        fill.property("ADBE Vector Fill Opacity").setValue(opts.tintOpacityPct || 10);
+    }
+
+    function removeLabelsForGridLayer(comp, gridLayerName) {
+        for (var i = comp.numLayers; i >= 1; i--) {
+            var lay = comp.layer(i);
+            var cmt = lay.comment || "";
+            if (StringHelper.startsWith(cmt, LABEL_COMMENT_PREFIX)) {
+                var parts = cmt.split("::");
+                if (parts.length >= 3 && parts[2] === gridLayerName) {
+                    lay.locked = false;
+                    lay.remove();
+                }
+            }
+        }
+    }
+
+    function syncOverlayLabels(comp, gridLayer, id, desc, bounds, opts) {
+        removeLabelsForGridLayer(comp, gridLayer.name);
+        if (!opts.overlayLabels) return;
+
+        var labelList = [];
+        var i;
+        if (desc.labels && desc.labels.length > 0) {
+            labelList = desc.labels;
+        } else if (desc.snapCells && desc.snapCells.xBounds && desc.snapCells.xBounds.length >= 2) {
+            var xs = desc.snapCells.xBounds;
+            var colNum = 1;
+            for (i = 0; i < xs.length - 1; i++) {
+                var cw = xs[i + 1] - xs[i];
+                if (cw >= bounds.w * 0.04) {
+                    labelList.push({
+                        text: (colNum < 10 ? "0" : "") + colNum,
+                        x: xs[i] + cw * 0.5,
+                        y: Math.min(bounds.w, bounds.h) * 0.035,
+                        align: "center",
+                        role: "col"
+                    });
+                    colNum++;
+                }
+            }
+        }
+        if (labelList.length === 0) {
+            labelList.push({
+                text: id.toUpperCase(),
+                x: bounds.w * 0.06,
+                y: bounds.h * 0.05,
+                align: "left",
+                role: "aspect"
+            });
+        }
+
+        var maxLabels = 16;
+        var fontSize = Math.max(12, Math.round(Math.min(bounds.w, bounds.h) * 0.022));
+        var aeColor = ColorHelper.toAEColor(opts.color);
+        var wasGridLocked = gridLayer.locked;
+        if (wasGridLocked) gridLayer.locked = false;
+
+        for (i = 0; i < labelList.length && i < maxLabels; i++) {
+            var lb = labelList[i];
+            try {
+                var txtLayer = comp.layers.addText(String(lb.text));
+                txtLayer.name = "SwissLabel_" + lb.text;
+                txtLayer.guideLayer = !opts.renderableMode;
+                txtLayer.shy = !!opts.shyGrids;
+                txtLayer.label = 11;
+                txtLayer.comment = LABEL_COMMENT_PREFIX + id + "::" + gridLayer.name;
+
+                var textProp = txtLayer.property("ADBE Text Properties").property("ADBE Text Document");
+                var doc = textProp.value;
+                doc.fontSize = fontSize;
+                doc.fillColor = aeColor;
+                if (typeof ParagraphJustification !== "undefined") {
+                    doc.justification = (lb.align === "left")
+                        ? ParagraphJustification.LEFT_JUSTIFY
+                        : ParagraphJustification.CENTER_JUSTIFY;
+                }
+                textProp.setValue(doc);
+
+                txtLayer.parent = gridLayer;
+                txtLayer.transform.position.setValue([lb.x, lb.y]);
+                txtLayer.moveBefore(gridLayer);
+                txtLayer.locked = !opts.renderableMode;
+            } catch (eLbl) {
+                if (Logger) Logger.warn("RenderStyling", "Label creation failed", eLbl);
+            }
+        }
+        if (wasGridLocked) gridLayer.locked = true;
+    }
+
+    function populateGridContents(comp, shapeLayer, id, desc, bounds, opts) {
+        var contents = shapeLayer.property("ADBE Root Vectors Group");
+        var i;
+
+        // Clear existing Grid Root if rebuilding in-place
+        for (i = contents.numProperties; i >= 1; i--) {
+            var p = contents.property(i);
+            if (p.name === "Grid Root" || p.name === "Grid Lines") {
+                p.remove();
+            }
+        }
+
+        var gridRoot = contents.addProperty("ADBE Vector Group");
+        gridRoot.name = "Grid Root";
+        var rootTransform = gridRoot.property("ADBE Vector Transform Group");
+        if (rootTransform) {
+            rootTransform.property("ADBE Vector Anchor").setValue([bounds.w * 0.5, bounds.h * 0.5]);
+            rootTransform.property("ADBE Vector Position").setValue([bounds.w * 0.5, bounds.h * 0.5]);
+            try {
+                rootTransform.property("ADBE Vector Skew").setValue(opts.globalSkew || 0);
+            } catch (eSkew) {}
+        }
+
+        var rootVectors = gridRoot.property("ADBE Vectors Group");
+
+        // 1. Optional Figma Tint Fill (rendered beneath stroke lines)
+        buildTintFillGroup(rootVectors, desc, bounds.w, bounds.h, opts);
+
+        var lineStyle = opts.lineStyle || (opts.dashed ? "Dashed" : "Solid");
+        var classified = classifyLines(desc, bounds.w, bounds.h);
+        var majorLines = classified.major;
+        var minorLines = classified.minor;
+        var includeRectOutlines = true;
+
+        if (lineStyle === "Corner Brackets") {
+            majorLines = convertLinesToBrackets(majorLines, desc.rects, bounds.w, bounds.h);
+            minorLines = convertLinesToBrackets(minorLines, null, bounds.w, bounds.h);
+            includeRectOutlines = false;
+        } else if (lineStyle === "Edge Ticks") {
+            majorLines = convertLinesToEdgeTicks(majorLines, desc.rects, bounds.w, bounds.h);
+            minorLines = convertLinesToEdgeTicks(minorLines, null, bounds.w, bounds.h);
+            includeRectOutlines = false;
+        }
+
+        // 2. Minor Grid sub-group
+        var minorGrp = rootVectors.addProperty("ADBE Vector Group");
+        minorGrp.name = "Minor Grid";
+        var minorVecs = minorGrp.property("ADBE Vectors Group");
+        for (i = 0; i < minorLines.length; i++) {
+            var mln = minorLines[i];
+            addLineSegment(minorVecs, mln[0], mln[1], mln[2], mln[3]);
+        }
+        if ((opts.cornerRadius || 0) > 0) {
+            applyRoundCornersToGroup(minorGrp, opts.cornerRadius);
+        }
+        var minorStroke = minorVecs.addProperty("ADBE Vector Graphic - Stroke");
+        minorStroke.name = "MinorGridStroke";
+        var mScale = opts.majorMinor ? ((opts.minorScalePct || 50) / 100) : 1.0;
+        var mOpacity = opts.majorMinor ? (opts.minorOpacityPct || 45) : 100;
+        var mDash = opts.majorMinor ? !!opts.minorDashed : false;
+        applyStrokeStyle(minorStroke, opts.color, opts.width * mScale, mOpacity, lineStyle, mDash);
+
+        // 3. Major Grid sub-group
+        var majorGrp = rootVectors.addProperty("ADBE Vector Group");
+        majorGrp.name = "Major Grid";
+        var majorVecs = majorGrp.property("ADBE Vectors Group");
+
+        for (i = 0; i < majorLines.length; i++) {
+            var ln = majorLines[i];
+            addLineSegment(majorVecs, ln[0], ln[1], ln[2], ln[3]);
+        }
+        if (includeRectOutlines && desc.rects) {
+            for (i = 0; i < desc.rects.length; i++) {
+                var rc = desc.rects[i];
+                var rRad = Math.max(rc.radius || 0, opts.cornerRadius || 0);
+                addRectShape(majorVecs, rc.x, rc.y, rc.w, rc.h, rRad);
+            }
+        }
+        if (desc.polylines) {
+            for (i = 0; i < desc.polylines.length; i++) {
+                addPolylineShape(majorVecs, desc.polylines[i]);
+            }
+        }
+        if (desc.ellipses) {
+            for (i = 0; i < desc.ellipses.length; i++) {
+                var el = desc.ellipses[i];
+                addEllipseShape(majorVecs, el.cx, el.cy, el.rx, el.ry);
+            }
+        }
+        if (desc.arcs) {
+            for (i = 0; i < desc.arcs.length; i++) {
+                addArcShape(majorVecs, desc.arcs[i]);
+            }
+        }
+        if (desc.dots) {
+            for (i = 0; i < desc.dots.length; i++) {
+                var dt = desc.dots[i];
+                var drx = (typeof dt.rx === "number") ? dt.rx : dt.r;
+                var dry = (typeof dt.ry === "number") ? dt.ry : dt.r;
+                if (dt.style === "cross") {
+                    addLineSegment(majorVecs, dt.x - drx, dt.y, dt.x + drx, dt.y);
+                    addLineSegment(majorVecs, dt.x, dt.y - dry, dt.x, dt.y + dry);
+                } else {
+                    addEllipseShape(majorVecs, dt.x, dt.y, drx, dry);
+                }
+            }
+        }
+        if ((opts.cornerRadius || 0) > 0) {
+            applyRoundCornersToGroup(majorGrp, opts.cornerRadius);
+        }
+
+        var majorStroke = majorVecs.addProperty("ADBE Vector Graphic - Stroke");
+        majorStroke.name = "MyGridStroke";
+        applyStrokeStyle(majorStroke, opts.color, opts.width, 100, lineStyle, !!opts.dashed);
+
+        // Layer Blend Mode, Guide/Renderable State & Overlay Labels
+        var bm = resolveBlendingMode(opts.blendMode);
+        if (bm !== null) {
+            try { shapeLayer.blendingMode = bm; } catch (eBM) {}
+        }
+        shapeLayer.guideLayer = !opts.renderableMode;
+        shapeLayer.locked = !opts.renderableMode;
+
+        syncOverlayLabels(comp, shapeLayer, id, desc, bounds, opts);
+    }
+
+    // =========================================================================
+    // RenderStyling Public API
+    // =========================================================================
+    var RenderStyling = {
+        LABEL_COMMENT_PREFIX: LABEL_COMMENT_PREFIX,
+
+        isLabelLayer: function(layer) {
+            if (!layer) return false;
+            try {
+                return StringHelper.startsWith(layer.comment || "", LABEL_COMMENT_PREFIX);
+            } catch (e) {
+                return false;
+            }
+        },
+
+        removeLabelsForGridLayer: removeLabelsForGridLayer,
+
+        populateGridLayer: function(comp, shapeLayer, id, desc, bounds, opts) {
+            populateGridContents(comp, shapeLayer, id, desc, bounds, opts);
+        },
+
+        applyLayerProperties: function(layer, opts) {
+            if (!layer) return;
+            var bm = resolveBlendingMode(opts.blendMode);
+            if (bm !== null) {
+                try { layer.blendingMode = bm; } catch (eBM) {}
+            }
+            layer.guideLayer = !opts.renderableMode;
+            if (typeof opts.opacity === "number") {
+                try { layer.transform.opacity.setValue(opts.opacity); } catch (eOp) {}
+            }
+        },
+
+        updateAllActiveStyles: function(comp, styleOpts) {
+            if (!comp) return;
+            var layers = AEAdapter.getActiveGridLayers(comp);
+            if (layers.length === 0) return;
+
+            AEAdapter.runUndoable("Update Swiss Grid Style", function() {
+                for (var i = 0; i < layers.length; i++) {
+                    var item = layers[i];
+                    var lay = item.layer;
+                    var meta = item.meta || {};
+                    lay.locked = false;
+
+                    try {
+                        RenderStyling.applyLayerProperties(lay, styleOpts);
+
+                        var bounds = meta.bounds || { x: 0, y: 0, w: comp.width, h: comp.height };
+                        var gridDef = GridRegistry.get(item.id);
+
+                        // If layer has Grid Root and non-perspective/non-responsive static geometry,
+                        // rebuild cleanly so Line Style (Brackets/Ticks), Major/Minor, Tint Fill, Skew & Labels stay 100% synced
+                        var contents = lay.property("ADBE Root Vectors Group");
+                        var hasGridRoot = contents && !!contents.property("Grid Root");
+
+                        if (hasGridRoot && gridDef && !gridDef.isPerspective && !meta.isResponsive) {
+                            var desc = GeometryEngine.getGeometry(item.id, bounds.w, bounds.h, {
+                                isPreview: false,
+                                flipH: !!meta.flipH,
+                                flipV: !!meta.flipV,
+                                rotationDeg: meta.rotationDeg || 0,
+                                pixelAspect: (meta.scope === "layer" ? 1 : comp.pixelAspect)
+                            });
+                            populateGridContents(comp, lay, item.id, desc, bounds, styleOpts);
+                        } else {
+                            // Responsive or Perspective layers: update strokes & skew in-place without destroying expressions
+                            var lineStyle = styleOpts.lineStyle || (styleOpts.dashed ? "Dashed" : "Solid");
+                            AEAdapter.setStrokePropsRecursive(contents, styleOpts.color, styleOpts.width, (lineStyle === "Dashed"));
+                        }
+                    } catch (e) {
+                        if (Logger) Logger.warn("RenderStyling", "updateAllActiveStyles layer error", e);
+                    }
+
+                    lay.locked = !styleOpts.renderableMode;
+                }
+            });
+        },
+
+        addTrimPathsAnimation: function(comp, durationSec, sequential) {
+            if (!comp) return 0;
+            var layers = AEAdapter.getActiveGridLayers(comp);
+            if (layers.length === 0) {
+                alert("Please create or activate a Swiss Grid layer first.");
+                return 0;
+            }
+            var dur = Math.max(0.1, Number(durationSec) || 1.0);
+            var t0 = comp.time;
+            var t1 = t0 + dur;
+            var ease = (typeof KeyframeEase !== "undefined") ? new KeyframeEase(0, 75) : null;
+            var count = 0;
+
+            AEAdapter.runUndoable("Add Trim Paths Animation", function() {
+                for (var i = 0; i < layers.length; i++) {
+                    var lay = layers[i].layer;
+                    var wasLocked = lay.locked;
+                    lay.locked = false;
+
+                    try {
+                        var contents = lay.property("ADBE Root Vectors Group");
+                        var targetGroups = [];
+                        var gridRoot = contents ? contents.property("Grid Root") : null;
+                        if (gridRoot) {
+                            var rv = gridRoot.property("ADBE Vectors Group");
+                            var maj = rv.property("Major Grid");
+                            var min = rv.property("Minor Grid");
+                            if (maj) targetGroups.push(maj);
+                            if (min) targetGroups.push(min);
+                        } else if (contents) {
+                            for (var p = 1; p <= contents.numProperties; p++) {
+                                var sub = contents.property(p);
+                                if (sub && sub.matchName === "ADBE Vector Group" && sub.name !== "Letterbox Matte") {
+                                    targetGroups.push(sub);
+                                }
+                            }
+                        }
+
+                        for (var gIdx = 0; gIdx < targetGroups.length; gIdx++) {
+                            var vecs = targetGroups[gIdx].property("ADBE Vectors Group");
+                            if (!vecs) continue;
+                            var existingTrim = vecs.property("ADBE Vector Filter - Trim");
+                            if (existingTrim) existingTrim.remove();
+
+                            var trim = vecs.addProperty("ADBE Vector Filter - Trim");
+                            var typeProp = trim.property("ADBE Vector Trim Type");
+                            if (typeProp && typeProp.setValue) {
+                                typeProp.setValue(sequential ? 2 : 1); // 1=Simultaneously, 2=Individually
+                            }
+                            var endProp = trim.property("ADBE Vector Trim End");
+                            if (endProp) {
+                                endProp.setValueAtTime(t0, 0);
+                                endProp.setValueAtTime(t1, 100);
+                                if (ease) {
+                                    try {
+                                        endProp.setTemporalEaseAtKey(1, [ease], [ease]);
+                                        endProp.setTemporalEaseAtKey(2, [ease], [ease]);
+                                    } catch (eEase) {}
+                                }
+                            }
+                        }
+                        count++;
+                    } catch (eTrim) {
+                        if (Logger) Logger.warn("RenderStyling", "Trim Paths failed on " + lay.name, eTrim);
+                    }
+
+                    lay.locked = wasLocked;
+                }
+            });
+            if (Logger) Logger.aeEvent("TRIM_PATHS_ADDED", "layers=" + count + " dur=" + dur + "s seq=" + !!sequential);
+            return count;
+        }
+    };
+
+    S.RenderStyling = RenderStyling;
+})(SwissStudio);

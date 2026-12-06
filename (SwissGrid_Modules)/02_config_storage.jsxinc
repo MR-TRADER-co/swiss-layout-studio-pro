@@ -1,0 +1,277 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 02_config_storage.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 02_config_storage.jsxinc
+ * Defaults, Palettes, Categories, and app.settings Persistence
+ */
+(function(S) {
+    var Utils = S.Utils;
+    var JSONHelper = Utils.JSONHelper;
+    var ArrayHelper = Utils.ArrayHelper;
+    var MathHelper = Utils.MathHelper;
+
+    var SECTION = "SwissLayoutStudioPro";
+    var STATE_KEY = "userState_v8";
+
+    var META = {
+        name: "Swiss Layout Studio Pro",
+        version: "1.0.0",
+        author: "MR-TRADER-co",
+        authorFa: "MR-TRADER-co",
+        githubUrl: "https://github.com/MR-TRADER-co/swiss-layout-studio-pro",
+        websiteUrl: "https://github.com/MR-TRADER-co",
+        license: "MIT",
+        year: "2026"
+    };
+
+    var PALETTE = [
+        { hex: "#FF5E00", rgb: [1, 0.368, 0], name: "Orange" },
+        { hex: "#4B66F5", rgb: [0.29, 0.40, 0.96], name: "Indigo" },
+        { hex: "#FFFFFF", rgb: [1, 1, 1], name: "White" },
+        { hex: "#0D0D0D", rgb: [0.08, 0.08, 0.08], name: "Black" }
+    ];
+
+    var CATEGORIES = [
+        "All",
+        "Composition",
+        "Modular & Columns",
+        "Social Media",
+        "Cinema & Broadcast",
+        "Perspective",
+        "Typography & Logo",
+        "UI & Web",
+        "Editorial & Kinetic",
+        "HUD & Blueprint",
+        "Generative & Arch"
+    ];
+
+    var LINE_STYLES = ["Solid", "Dashed", "Dotted Round", "Corner Brackets", "Edge Ticks"];
+    var BLEND_MODES = ["Normal", "Difference", "Exclusion", "Overlay", "Screen", "Multiply"];
+
+    var DEFAULTS = {
+        selectedColorIndex: 0,
+        activeColor: [1, 0.368, 0],
+        customColor: [0, 0.82, 1],
+        strokeWidth: 2,
+        opacity: 100,
+        dashed: false,
+        letterboxMatte: false,
+        responsiveMode: false,
+        shyGrids: false,
+        mode: "solo",       // "solo" | "stack"
+        scope: "comp",      // "comp" | "layer"
+        flipH: false,
+        flipV: false,
+        rotationDeg: 0,     // 0 | 90 | 180 | 270
+        activeTab: 0,
+        category: "All",
+        guideCategory: "All",
+        // Style & Render Pack Defaults (Lightweight OFF/neutral by default)
+        lineStyle: "Solid",
+        majorMinor: false,
+        minorScalePct: 50,
+        minorOpacityPct: 45,
+        minorDashed: false,
+        blendMode: "Normal",
+        tintEnabled: false,
+        tintOpacityPct: 10,
+        cornerRadius: 0,
+        globalSkew: 0,
+        renderableMode: false,
+        overlayLabels: false,
+        trimDuration: 1.0,
+        trimSequential: false,
+        customGrid: {
+            cols: 4,
+            rows: 3,
+            marginPct: 5,
+            gutterPct: 2,
+            style: "lines"  // "lines" | "dots" | "crosshairs"
+        },
+        userPresets: []
+    };
+
+    function cloneDefaultState() {
+        return {
+            selectedColorIndex: DEFAULTS.selectedColorIndex,
+            activeColor: ArrayHelper.clone(DEFAULTS.activeColor),
+            customColor: ArrayHelper.clone(DEFAULTS.customColor),
+            strokeWidth: DEFAULTS.strokeWidth,
+            opacity: DEFAULTS.opacity,
+            dashed: DEFAULTS.dashed,
+            letterboxMatte: DEFAULTS.letterboxMatte,
+            responsiveMode: DEFAULTS.responsiveMode,
+            shyGrids: DEFAULTS.shyGrids,
+            mode: DEFAULTS.mode,
+            scope: DEFAULTS.scope,
+            flipH: DEFAULTS.flipH,
+            flipV: DEFAULTS.flipV,
+            rotationDeg: DEFAULTS.rotationDeg,
+            activeTab: DEFAULTS.activeTab,
+            category: DEFAULTS.category,
+            guideCategory: DEFAULTS.guideCategory,
+            lineStyle: DEFAULTS.lineStyle,
+            majorMinor: DEFAULTS.majorMinor,
+            minorScalePct: DEFAULTS.minorScalePct,
+            minorOpacityPct: DEFAULTS.minorOpacityPct,
+            minorDashed: DEFAULTS.minorDashed,
+            blendMode: DEFAULTS.blendMode,
+            tintEnabled: DEFAULTS.tintEnabled,
+            tintOpacityPct: DEFAULTS.tintOpacityPct,
+            cornerRadius: DEFAULTS.cornerRadius,
+            globalSkew: DEFAULTS.globalSkew,
+            renderableMode: DEFAULTS.renderableMode,
+            overlayLabels: DEFAULTS.overlayLabels,
+            trimDuration: DEFAULTS.trimDuration,
+            trimSequential: DEFAULTS.trimSequential,
+            customGrid: {
+                cols: DEFAULTS.customGrid.cols,
+                rows: DEFAULTS.customGrid.rows,
+                marginPct: DEFAULTS.customGrid.marginPct,
+                gutterPct: DEFAULTS.customGrid.gutterPct,
+                style: DEFAULTS.customGrid.style
+            },
+            userPresets: []
+        };
+    }
+
+    function sanitizeColor(c, fallback) {
+        if (ArrayHelper.isArray(c) && c.length >= 3) {
+            return [
+                MathHelper.clamp(Number(c[0]), 0, 1),
+                MathHelper.clamp(Number(c[1]), 0, 1),
+                MathHelper.clamp(Number(c[2]), 0, 1)
+            ];
+        }
+        return ArrayHelper.clone(fallback);
+    }
+
+    function mergeState(parsed) {
+        var state = cloneDefaultState();
+        if (!parsed || typeof parsed !== "object") return state;
+
+        if (typeof parsed.selectedColorIndex === "number") {
+            state.selectedColorIndex = Math.round(parsed.selectedColorIndex);
+        }
+        state.activeColor = sanitizeColor(parsed.activeColor, state.activeColor);
+        state.customColor = sanitizeColor(parsed.customColor, state.customColor);
+
+        if (typeof parsed.strokeWidth === "number") {
+            state.strokeWidth = MathHelper.clamp(Math.round(parsed.strokeWidth), 1, 20);
+        }
+        if (typeof parsed.opacity === "number") {
+            state.opacity = MathHelper.clamp(Math.round(parsed.opacity), 10, 100);
+        }
+        if (typeof parsed.dashed === "boolean") state.dashed = parsed.dashed;
+        if (typeof parsed.letterboxMatte === "boolean") state.letterboxMatte = parsed.letterboxMatte;
+        if (typeof parsed.responsiveMode === "boolean") state.responsiveMode = parsed.responsiveMode;
+        if (typeof parsed.shyGrids === "boolean") state.shyGrids = parsed.shyGrids;
+
+        if (parsed.mode === "solo" || parsed.mode === "stack") state.mode = parsed.mode;
+        if (parsed.scope === "comp" || parsed.scope === "layer") state.scope = parsed.scope;
+        if (typeof parsed.flipH === "boolean") state.flipH = parsed.flipH;
+        if (typeof parsed.flipV === "boolean") state.flipV = parsed.flipV;
+
+        if (parsed.rotationDeg === 0 || parsed.rotationDeg === 90 ||
+            parsed.rotationDeg === 180 || parsed.rotationDeg === 270) {
+            state.rotationDeg = parsed.rotationDeg;
+        }
+        if (typeof parsed.activeTab === "number") {
+            state.activeTab = MathHelper.clamp(Math.round(parsed.activeTab), 0, 3);
+        }
+        if (typeof parsed.category === "string" && ArrayHelper.indexOf(CATEGORIES, parsed.category) !== -1) {
+            state.category = parsed.category;
+        }
+        if (typeof parsed.guideCategory === "string" && ArrayHelper.indexOf(CATEGORIES, parsed.guideCategory) !== -1) {
+            state.guideCategory = parsed.guideCategory;
+        }
+
+        if (typeof parsed.lineStyle === "string" && ArrayHelper.indexOf(LINE_STYLES, parsed.lineStyle) !== -1) {
+            state.lineStyle = parsed.lineStyle;
+        }
+        if (typeof parsed.majorMinor === "boolean") state.majorMinor = parsed.majorMinor;
+        if (typeof parsed.minorScalePct === "number") state.minorScalePct = MathHelper.clamp(Math.round(parsed.minorScalePct), 10, 100);
+        if (typeof parsed.minorOpacityPct === "number") state.minorOpacityPct = MathHelper.clamp(Math.round(parsed.minorOpacityPct), 10, 100);
+        if (typeof parsed.minorDashed === "boolean") state.minorDashed = parsed.minorDashed;
+        if (typeof parsed.blendMode === "string" && ArrayHelper.indexOf(BLEND_MODES, parsed.blendMode) !== -1) {
+            state.blendMode = parsed.blendMode;
+        }
+        if (typeof parsed.tintEnabled === "boolean") state.tintEnabled = parsed.tintEnabled;
+        if (typeof parsed.tintOpacityPct === "number") state.tintOpacityPct = MathHelper.clamp(Math.round(parsed.tintOpacityPct), 5, 40);
+        if (typeof parsed.cornerRadius === "number") state.cornerRadius = MathHelper.clamp(Math.round(parsed.cornerRadius), 0, 100);
+        if (typeof parsed.globalSkew === "number") state.globalSkew = MathHelper.clamp(Math.round(parsed.globalSkew), -35, 35);
+        if (typeof parsed.renderableMode === "boolean") state.renderableMode = parsed.renderableMode;
+        if (typeof parsed.overlayLabels === "boolean") state.overlayLabels = parsed.overlayLabels;
+        if (typeof parsed.trimDuration === "number") state.trimDuration = MathHelper.clamp(Number(parsed.trimDuration), 0.1, 10.0);
+        if (typeof parsed.trimSequential === "boolean") state.trimSequential = parsed.trimSequential;
+
+        if (parsed.customGrid && typeof parsed.customGrid === "object") {
+            var cg = parsed.customGrid;
+            if (typeof cg.cols === "number") state.customGrid.cols = MathHelper.clamp(Math.round(cg.cols), 1, 24);
+            if (typeof cg.rows === "number") state.customGrid.rows = MathHelper.clamp(Math.round(cg.rows), 1, 24);
+            if (typeof cg.marginPct === "number") state.customGrid.marginPct = MathHelper.clamp(Number(cg.marginPct), 0, 25);
+            if (typeof cg.gutterPct === "number") state.customGrid.gutterPct = MathHelper.clamp(Number(cg.gutterPct), 0, 15);
+            if (cg.style === "lines" || cg.style === "dots" || cg.style === "crosshairs") {
+                state.customGrid.style = cg.style;
+            }
+        }
+
+        if (ArrayHelper.isArray(parsed.userPresets)) {
+            for (var i = 0; i < parsed.userPresets.length; i++) {
+                var p = parsed.userPresets[i];
+                if (p && typeof p.name === "string" && p.params && typeof p.params === "object") {
+                    state.userPresets.push({
+                        name: p.name,
+                        params: {
+                            cols: MathHelper.clamp(Math.round(Number(p.params.cols) || 4), 1, 24),
+                            rows: MathHelper.clamp(Math.round(Number(p.params.rows) || 3), 1, 24),
+                            marginPct: MathHelper.clamp(Number(p.params.marginPct) || 0, 0, 25),
+                            gutterPct: MathHelper.clamp(Number(p.params.gutterPct) || 0, 0, 15),
+                            style: (p.params.style === "dots" || p.params.style === "crosshairs") ? p.params.style : "lines"
+                        }
+                    });
+                }
+            }
+        }
+
+        return state;
+    }
+
+    var Storage = {
+        load: function() {
+            try {
+                if (app && app.settings && app.settings.haveSetting(SECTION, STATE_KEY)) {
+                    var raw = app.settings.getSetting(SECTION, STATE_KEY);
+                    if (raw) {
+                        var parsed = JSONHelper.parse(raw);
+                        return mergeState(parsed);
+                    }
+                }
+            } catch (e) {}
+            return cloneDefaultState();
+        },
+        save: function(state) {
+            try {
+                if (app && app.settings) {
+                    var payload = JSONHelper.stringify(state);
+                    app.settings.saveSetting(SECTION, STATE_KEY, payload);
+                }
+            } catch (e) {}
+        }
+    };
+
+    S.Config = {
+        SECTION: SECTION,
+        META: META,
+        meta: META,
+        PALETTE: PALETTE,
+        CATEGORIES: CATEGORIES,
+        LINE_STYLES: LINE_STYLES,
+        BLEND_MODES: BLEND_MODES,
+        DEFAULTS: DEFAULTS,
+        cloneDefaultState: cloneDefaultState
+    };
+    S.Storage = Storage;
+})(SwissStudio);

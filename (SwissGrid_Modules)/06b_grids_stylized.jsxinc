@@ -1,0 +1,900 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 06b_grids_stylized.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 06b_grids_stylized.jsxinc
+ * Stylized Grids Expansion Pack (19 New Models across 5 Categories)
+ * Strict ES3 | Single-Source-of-Truth Descriptor Contract | Hardware-Safe Primitive Caps
+ */
+(function(S) {
+    var Reg = S.GridRegistry;
+    var Geo = S.GeometryEngine;
+    var Utils = S.Utils;
+    var MathHelper = Utils.MathHelper;
+
+    function addClosedRect(desc, x, y, w, h, radius, isTintZone) {
+        desc.rects.push({
+            x: x,
+            y: y,
+            w: w,
+            h: h,
+            radius: radius || 0,
+            isTintZone: !!isTintZone
+        });
+    }
+
+    // =========================================================================
+    // A. UI, APP PROMO & WEB (category: "UI & Web")
+    // =========================================================================
+
+    // 1. Bento Box Grid
+    Reg.register({
+        id: "bentobox",
+        layerName: "SwissGrid_BentoBox",
+        displayName: "Bento Box Grid",
+        category: "UI & Web",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var m = base * 0.05;
+            var g = base * 0.022;
+            var aw = w - m * 2;
+            var ah = h - m * 2;
+            var rad = Math.round(base * 0.025);
+
+            var col1W = (aw - g * 2) * 0.44;
+            var col2W = (aw - g * 2) * 0.28;
+            var col3W = aw - g * 2 - col1W - col2W;
+
+            var x1 = m;
+            var x2 = x1 + col1W + g;
+            var x3 = x2 + col2W + g;
+
+            var topH = (ah - g) * 0.56;
+            var botH = ah - g - topH;
+            var y1 = m;
+            var y2 = y1 + topH + g;
+
+            // Hero card (left top) + 2 lower cards + middle stack + tall right sidebar card
+            addClosedRect(desc, x1, y1, col1W, topH, rad, true);
+            addClosedRect(desc, x1, y2, (col1W - g) * 0.5, botH, rad, true);
+            addClosedRect(desc, x1 + (col1W - g) * 0.5 + g, y2, (col1W - g) * 0.5, botH, rad, true);
+
+            var midTopH = (ah - g) * 0.38;
+            var midBotH = ah - g - midTopH;
+            addClosedRect(desc, x2, y1, col2W, midTopH, rad, true);
+            addClosedRect(desc, x2, y1 + midTopH + g, col2W, midBotH, rad, true);
+
+            addClosedRect(desc, x3, y1, col3W, ah, rad, true);
+
+            desc.guidesV = [x1, x1 + col1W, x2, x2 + col2W, x3, x3 + col3W];
+            desc.guidesH = [y1, y1 + midTopH, y1 + topH, y2, y1 + ah];
+            desc.snapCells = { xBounds: desc.guidesV, yBounds: desc.guidesH };
+            desc.labels = [
+                { text: "HERO", x: x1 + col1W * 0.5, y: y1 + topH * 0.5, align: "center", role: "col" },
+                { text: "SIDEBAR", x: x3 + col3W * 0.5, y: y1 + ah * 0.5, align: "center", role: "col" }
+            ];
+            return desc;
+        }
+    });
+
+    // 2. 4pt / 8pt Soft Grid (Major 8-unit, Minor 4-unit)
+    Reg.register({
+        id: "softgrid8pt",
+        layerName: "SwissGrid_SoftGrid8pt",
+        displayName: "4pt / 8pt Soft Grid",
+        category: "UI & Web",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxTotal = opts.maxPrimitives || 130;
+            var maxHalf = Math.max(6, Math.floor(maxTotal / 2));
+            // Major step = 8x base; Minor = half of Major (4pt)
+            var ratio = opts.isPreview ? 0.22 : 0.075;
+            var majorStep = Geo.calcProportionalStep(w, h, ratio, 12, Math.max(4, Math.floor(maxHalf / 2)), w + h);
+            var minorStep = majorStep * 0.5;
+
+            desc.snapCells.xBounds = [0];
+            desc.snapCells.yBounds = [0];
+
+            var xIdx = 0;
+            for (var x = minorStep; x < w - 0.5; x += minorStep) {
+                xIdx++;
+                if (xIdx % 2 === 0) {
+                    desc.lines.push([x, 0, x, h]);
+                    desc.guidesV.push(x);
+                    desc.snapCells.xBounds.push(x);
+                } else {
+                    desc.minorLines.push([x, 0, x, h]);
+                }
+                if (desc.lines.length + desc.minorLines.length >= maxHalf) break;
+            }
+
+            var yIdx = 0;
+            for (var y = minorStep; y < h - 0.5; y += minorStep) {
+                yIdx++;
+                if (yIdx % 2 === 0) {
+                    desc.lines.push([0, y, w, y]);
+                    desc.guidesH.push(y);
+                    desc.snapCells.yBounds.push(y);
+                } else {
+                    desc.minorLines.push([0, y, w, y]);
+                }
+                if (desc.lines.length + desc.minorLines.length >= maxTotal) break;
+            }
+
+            desc.snapCells.xBounds.push(w);
+            desc.snapCells.yBounds.push(h);
+            return desc;
+        }
+    });
+
+    // 3. Device Chrome Safe
+    Reg.register({
+        id: "devicechrome",
+        layerName: "SwissGrid_DeviceChrome",
+        displayName: "Device Chrome Safe",
+        category: "UI & Web",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var isPortrait = (h >= w);
+            var b = isPortrait ? Geo.fitAspectRect(w, h, 9 / 19.5) : Geo.fitAspectRect(w, h, 16 / 10);
+            var rad = Math.round(Math.min(b.w, b.h) * (isPortrait ? 0.08 : 0.025));
+
+            addClosedRect(desc, b.x, b.y, b.w, b.h, rad, false);
+
+            if (isPortrait) {
+                // iOS Dynamic Island + Status Bar + Home Indicator
+                var topSafe = b.y + b.h * 0.068;
+                var botSafe = b.y + b.h * 0.955;
+                var islW = b.w * 0.31;
+                var islH = b.h * 0.028;
+                var islX = b.x + (b.w - islW) / 2;
+                var islY = b.y + b.h * 0.018;
+                addClosedRect(desc, islX, islY, islW, islH, Math.round(islH * 0.5), true);
+
+                var homeW = b.w * 0.36;
+                var homeY = b.y + b.h * 0.978;
+                desc.lines.push([b.x + (b.w - homeW) / 2, homeY, b.x + (b.w + homeW) / 2, homeY]);
+                desc.minorLines.push([b.x, topSafe, b.x + b.w, topSafe]);
+                desc.minorLines.push([b.x, botSafe, b.x + b.w, botSafe]);
+
+                desc.guidesV = [b.x, b.x + b.w * 0.05, b.x + b.w * 0.95, b.x + b.w];
+                desc.guidesH = [b.y, topSafe, botSafe, b.y + b.h];
+                desc.snapCells = { xBounds: [b.x + b.w * 0.05, b.x + b.w * 0.95], yBounds: [topSafe, botSafe] };
+                desc.labels = [{ text: "IOS SAFE AREA", x: b.x + b.w * 0.5, y: topSafe + b.h * 0.03, align: "center", role: "aspect" }];
+            } else {
+                // Desktop Browser Chrome Bar
+                var chromeH = b.h * 0.085;
+                var barY = b.y + chromeH;
+                desc.lines.push([b.x, barY, b.x + b.w, barY]);
+                addClosedRect(desc, b.x + b.w * 0.14, b.y + chromeH * 0.22, b.w * 0.72, chromeH * 0.56, 4, true);
+
+                var dotY = b.y + chromeH * 0.5;
+                var dotR = Math.max(1.5, b.h * 0.008);
+                desc.dots.push({ x: b.x + b.w * 0.03, y: dotY, r: dotR, style: "dot" });
+                desc.dots.push({ x: b.x + b.w * 0.055, y: dotY, r: dotR, style: "dot" });
+                desc.dots.push({ x: b.x + b.w * 0.08, y: dotY, r: dotR, style: "dot" });
+
+                desc.guidesV = [b.x, b.x + b.w * 0.05, b.x + b.w * 0.95, b.x + b.w];
+                desc.guidesH = [b.y, barY, b.y + b.h];
+                desc.snapCells = { xBounds: [b.x + b.w * 0.05, b.x + b.w * 0.95], yBounds: [barY, b.y + b.h] };
+                desc.labels = [{ text: "BROWSER VIEWPORT", x: b.x + b.w * 0.5, y: barY + b.h * 0.04, align: "center", role: "aspect" }];
+            }
+            return desc;
+        }
+    });
+
+    // 4. Responsive 12-Col Web (Desktop 12 + Tablet 8 + Mobile 4 overlaid)
+    Reg.register({
+        id: "web12resp",
+        layerName: "SwissGrid_Web12Resp",
+        displayName: "Responsive 12-Col Web",
+        category: "UI & Web",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var m = Math.min(w, h) * 0.06;
+            var gutter = Math.min(w, h) * 0.015;
+            var deskW = w - m * 2;
+            var colW = (deskW - gutter * 11) / 12;
+
+            // 12 Desktop columns (minorLines inside, major outer container)
+            Geo.addRectLines(desc, m, 0, deskW, h);
+            desc.guidesV.push(m, w - m);
+            desc.snapCells.xBounds.push(m);
+
+            for (var c = 0; c < 12; c++) {
+                var lx = m + c * (colW + gutter);
+                var rx = lx + colW;
+                if (c > 0) {
+                    desc.minorLines.push([lx, 0, lx, h]);
+                    desc.guidesV.push(lx);
+                    desc.snapCells.xBounds.push(lx);
+                }
+                if (c < 11) {
+                    desc.minorLines.push([rx, 0, rx, h]);
+                    desc.guidesV.push(rx);
+                    desc.snapCells.xBounds.push(rx);
+                }
+                desc.labels.push({
+                    text: (c + 1 < 10 ? "0" : "") + (c + 1),
+                    x: lx + colW * 0.5,
+                    y: Math.min(w, h) * 0.035,
+                    align: "center",
+                    role: "col"
+                });
+            }
+            desc.snapCells.xBounds.push(w - m);
+            desc.snapCells.yBounds = [0, h];
+
+            // Tablet (8-col) & Mobile (4-col) centered bounds overlays
+            var tabW = colW * 8 + gutter * 7;
+            var tabX = (w - tabW) / 2;
+            var mobW = colW * 4 + gutter * 3;
+            var mobX = (w - mobW) / 2;
+            desc.lines.push([tabX, 0, tabX, h], [tabX + tabW, 0, tabX + tabW, h]);
+            desc.lines.push([mobX, 0, mobX, h], [mobX + mobW, 0, mobX + mobW, h]);
+
+            addClosedRect(desc, mobX, 0, mobW, h, 0, true);
+            return desc;
+        }
+    });
+
+    // =========================================================================
+    // B. EDITORIAL, BRUTALIST & KINETIC TYPOGRAPHY (category: "Editorial & Kinetic")
+    // =========================================================================
+
+    // 5. Slanted / Italic Grid (12 deg skew)
+    Reg.register({
+        id: "slantedgrid",
+        layerName: "SwissGrid_SlantedItalic",
+        displayName: "Slanted / Italic Grid",
+        category: "Editorial & Kinetic",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var tanSkew = Math.tan((12 * Math.PI) / 180);
+            var shift = h * tanSkew * 0.5;
+            var cols = 6;
+            var margin = Math.min(w, h) * 0.06;
+            var availW = w - margin * 2;
+            var colW = availW / cols;
+
+            for (var i = 0; i <= cols; i++) {
+                var cx = margin + i * colW;
+                if (i === 0 || i === cols) {
+                    desc.lines.push([cx + shift, 0, cx - shift, h]);
+                } else {
+                    desc.minorLines.push([cx + shift, 0, cx - shift, h]);
+                }
+            }
+
+            var rows = opts.isPreview ? 4 : 8;
+            var rowStep = h / rows;
+            for (var r = 1; r < rows; r++) {
+                var ry = r * rowStep;
+                desc.minorLines.push([0, ry, w, ry]);
+            }
+            desc.lines.push([0, h * 0.5, w, h * 0.5]);
+            return desc;
+        }
+    });
+
+    // 6. Harmonic / Fibonacci Columns (1 : 2 : 3 : 5)
+    Reg.register({
+        id: "harmoniccols",
+        layerName: "SwissGrid_HarmonicCols",
+        displayName: "Harmonic Fib Cols",
+        category: "Editorial & Kinetic",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var weights = [1, 2, 3, 5];
+            var totalWeight = 11;
+            var base = Math.min(w, h);
+            var m = base * 0.05;
+            var g = base * 0.02;
+            var availW = w - m * 2 - g * (weights.length - 1);
+
+            var curX = m;
+            desc.lines.push([m, 0, m, h], [w - m, 0, w - m, h]);
+            desc.guidesV.push(m, w - m);
+            desc.snapCells.xBounds.push(m);
+
+            for (var i = 0; i < weights.length; i++) {
+                var cw = availW * (weights[i] / totalWeight);
+                addClosedRect(desc, curX, m, cw, h - m * 2, 0, true);
+                desc.labels.push({
+                    text: "0" + (i + 1) + " (" + weights[i] + ")",
+                    x: curX + cw * 0.5,
+                    y: m * 0.6,
+                    align: "center",
+                    role: "col"
+                });
+                if (i < weights.length - 1) {
+                    var right = curX + cw;
+                    var nextLeft = right + g;
+                    desc.lines.push([right, 0, right, h], [nextLeft, 0, nextLeft, h]);
+                    desc.guidesV.push(right, nextLeft);
+                    desc.snapCells.xBounds.push(right, nextLeft);
+                }
+                curX += cw + g;
+            }
+            desc.snapCells.xBounds.push(w - m);
+            desc.minorLines.push([0, m, w, m], [0, h - m, w, h - m]);
+            desc.guidesH = [m, h - m];
+            desc.snapCells.yBounds = [m, h - m];
+            return desc;
+        }
+    });
+
+    // 7. Manuscript + Marginalia (75% primary + 25% annotation strip)
+    Reg.register({
+        id: "marginalia",
+        layerName: "SwissGrid_Marginalia",
+        displayName: "Manuscript+Marginalia",
+        category: "Editorial & Kinetic",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var m = base * 0.055;
+            var g = base * 0.028;
+            var availW = w - m * 2 - g;
+            var mainW = availW * 0.72;
+            var noteW = availW - mainW;
+
+            var mainX = m;
+            var noteX = m + mainW + g;
+            var topY = m;
+            var bodyH = h - m * 2;
+
+            addClosedRect(desc, mainX, topY, mainW, bodyH, 0, true);
+            addClosedRect(desc, noteX, topY, noteW, bodyH, 0, true);
+
+            desc.lines.push([mainX, 0, mainX, h], [mainX + mainW, 0, mainX + mainW, h]);
+            desc.lines.push([noteX, 0, noteX, h], [noteX + noteW, 0, noteX + noteW, h]);
+            desc.lines.push([0, topY, w, topY], [0, topY + bodyH, w, topY + bodyH]);
+
+            for (var r = 1; r <= 3; r++) {
+                var ry = topY + bodyH * (r / 4);
+                desc.minorLines.push([noteX, ry, noteX + noteW, ry]);
+            }
+
+            desc.guidesV = [mainX, mainX + mainW, noteX, noteX + noteW];
+            desc.guidesH = [topY, topY + bodyH];
+            desc.snapCells = { xBounds: desc.guidesV, yBounds: desc.guidesH };
+            desc.labels = [
+                { text: "MANUSCRIPT", x: mainX + mainW * 0.5, y: topY * 0.6, align: "center", role: "col" },
+                { text: "NOTES", x: noteX + noteW * 0.5, y: topY * 0.6, align: "center", role: "col" }
+            ];
+            return desc;
+        }
+    });
+
+    // 8. Masonry / Staggered Brick
+    Reg.register({
+        id: "masonrybrick",
+        layerName: "SwissGrid_MasonryBrick",
+        displayName: "Masonry Brick Grid",
+        category: "Editorial & Kinetic",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var m = base * 0.05;
+            var g = base * 0.02;
+            var cols = opts.isPreview ? 3 : 4;
+            var aw = w - m * 2;
+            var ah = h - m * 2;
+            var colW = (aw - g * (cols - 1)) / cols;
+            var patterns = [
+                [0.45, 0.55],
+                [0.28, 0.42, 0.30],
+                [0.58, 0.42],
+                [0.34, 0.33, 0.33]
+            ];
+
+            for (var c = 0; c < cols; c++) {
+                var x = m + c * (colW + g);
+                var pat = patterns[c % patterns.length];
+                var availColH = ah - g * (pat.length - 1);
+                var curY = m;
+                for (var r = 0; r < pat.length; r++) {
+                    var ch = availColH * pat[r];
+                    addClosedRect(desc, x, curY, colW, ch, 0, true);
+                    curY += ch + g;
+                }
+            }
+            return desc;
+        }
+    });
+
+    // =========================================================================
+    // C. SCI-FI, HUD / FUI & ENGINEERING BLUEPRINT (category: "HUD & Blueprint")
+    // =========================================================================
+
+    // 9. CAD & Blueprint Frame
+    Reg.register({
+        id: "cadblueprint",
+        layerName: "SwissGrid_CADBlueprint",
+        displayName: "CAD / Blueprint",
+        category: "HUD & Blueprint",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var mOut = base * 0.03;
+            var mIn = base * 0.065;
+
+            // Double outer engineering border
+            Geo.addRectLines(desc, mOut, mOut, w - mOut * 2, h - mOut * 2);
+            Geo.addRectLines(desc, mIn, mIn, w - mIn * 2, h - mIn * 2);
+
+            var innerW = w - mIn * 2;
+            var innerH = h - mIn * 2;
+            var cols = 6;
+            var rows = 4;
+            var letters = ["A", "B", "C", "D", "E", "F"];
+
+            desc.guidesV = [mIn];
+            desc.guidesH = [mIn];
+            for (var c = 1; c < cols; c++) {
+                var vx = mIn + (innerW * c) / cols;
+                desc.minorLines.push([vx, mIn, vx, h - mIn]);
+                desc.lines.push([vx, mOut, vx, mIn], [vx, h - mIn, vx, h - mOut]);
+                desc.guidesV.push(vx);
+            }
+            desc.guidesV.push(w - mIn);
+
+            for (var r = 1; r < rows; r++) {
+                var hy = mIn + (innerH * r) / rows;
+                desc.minorLines.push([mIn, hy, w - mIn, hy]);
+                desc.lines.push([mOut, hy, mIn, hy], [w - mIn, hy, w - mOut, hy]);
+                desc.guidesH.push(hy);
+            }
+            desc.guidesH.push(h - mIn);
+
+            if (!opts.isPreview) {
+                for (var lc = 0; lc < cols; lc++) {
+                    desc.labels.push({
+                        text: letters[lc],
+                        x: mIn + (innerW * (lc + 0.5)) / cols,
+                        y: (mOut + mIn) * 0.5,
+                        align: "center",
+                        role: "coord"
+                    });
+                }
+                for (var lr = 0; lr < rows; lr++) {
+                    desc.labels.push({
+                        text: String(lr + 1),
+                        x: (mOut + mIn) * 0.5,
+                        y: mIn + (innerH * (lr + 0.5)) / rows,
+                        align: "center",
+                        role: "coord"
+                    });
+                }
+            }
+
+            // Technical Title Block bottom-right
+            var tbW = innerW * 0.28;
+            var tbH = innerH * 0.14;
+            var tbX = w - mIn - tbW;
+            var tbY = h - mIn - tbH;
+            addClosedRect(desc, tbX, tbY, tbW, tbH, 0, true);
+            desc.lines.push([tbX, tbY + tbH * 0.5, tbX + tbW, tbY + tbH * 0.5]);
+            desc.lines.push([tbX + tbW * 0.6, tbY + tbH * 0.5, tbX + tbW * 0.6, tbY + tbH]);
+
+            desc.snapCells = { xBounds: desc.guidesV, yBounds: desc.guidesH };
+            return desc;
+        }
+    });
+
+    // 10. HUD / Viewfinder
+    Reg.register({
+        id: "hudviewfinder",
+        layerName: "SwissGrid_HUDViewfinder",
+        displayName: "HUD / Viewfinder",
+        category: "HUD & Blueprint",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var m = base * 0.08;
+            var arm = base * 0.09;
+
+            // 4 Corner L-Brackets
+            desc.lines.push([m, m, m + arm, m], [m, m, m, m + arm]);
+            desc.lines.push([w - m, m, w - m - arm, m], [w - m, m, w - m, m + arm]);
+            desc.lines.push([m, h - m, m + arm, h - m], [m, h - m, m, h - m - arm]);
+            desc.lines.push([w - m, h - m, w - m - arm, h - m], [w - m, h - m, w - m, h - m - arm]);
+
+            // Center Crosshair Reticle + Circle
+            var cx = w * 0.5, cy = h * 0.5;
+            var rOuter = base * 0.24;
+            var rInner = base * 0.08;
+            desc.ellipses.push({ cx: cx, cy: cy, rx: rOuter, ry: rOuter });
+            desc.ellipses.push({ cx: cx, cy: cy, rx: rInner, ry: rInner });
+
+            var chLen = base * 0.14;
+            desc.lines.push([cx - chLen, cy, cx - rInner * 0.4, cy]);
+            desc.lines.push([cx + rInner * 0.4, cy, cx + chLen, cy]);
+            desc.lines.push([cx, cy - chLen, cx, cy - rInner * 0.4]);
+            desc.lines.push([cx, cy + rInner * 0.4, cx, cy + chLen]);
+
+            // Circular 15-deg degree ticks around reticle (30-deg in preview for safety cap)
+            var stepDeg = opts.isPreview ? 45 : 15;
+            for (var deg = 0; deg < 360; deg += stepDeg) {
+                var rad = (deg * Math.PI) / 180;
+                var tickLen = (deg % 45 === 0) ? (base * 0.032) : (base * 0.016);
+                desc.minorLines.push([
+                    cx + (rOuter - tickLen) * Math.cos(rad),
+                    cy + (rOuter - tickLen) * Math.sin(rad),
+                    cx + rOuter * Math.cos(rad),
+                    cy + rOuter * Math.sin(rad)
+                ]);
+            }
+
+            // Horizontal telemetry scale ticks at bottom
+            var scaleY = h - m * 0.55;
+            var tickCount = opts.isPreview ? 7 : 13;
+            var scaleSpan = w * 0.44;
+            var sx0 = cx - scaleSpan * 0.5;
+            desc.minorLines.push([sx0, scaleY, sx0 + scaleSpan, scaleY]);
+            for (var t = 0; t < tickCount; t++) {
+                var tx = sx0 + (scaleSpan * t) / (tickCount - 1);
+                var th = (t === Math.floor(tickCount / 2)) ? base * 0.025 : base * 0.014;
+                desc.minorLines.push([tx, scaleY - th, tx, scaleY]);
+            }
+            return desc;
+        }
+    });
+
+    // 11. Logarithmic / Warp Grid
+    Reg.register({
+        id: "logwarp",
+        layerName: "SwissGrid_LogWarp",
+        displayName: "Logarithmic / Warp",
+        category: "HUD & Blueprint",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var halfSteps = opts.isPreview ? 4 : 7;
+            var cx = w * 0.5, cy = h * 0.5;
+
+            desc.lines.push([cx, 0, cx, h], [0, cy, w, cy]);
+            desc.guidesV = [cx];
+            desc.guidesH = [cy];
+
+            for (var i = 1; i <= halfSteps; i++) {
+                var t = i / halfSteps;
+                // Logarithmic compression toward edges
+                var warp = Math.log(1 + t * 9) / Math.log(10);
+                var dx = (w * 0.5) * warp;
+                var dy = (h * 0.5) * warp;
+
+                if (i === halfSteps) {
+                    desc.lines.push([cx - dx, 0, cx - dx, h], [cx + dx, 0, cx + dx, h]);
+                    desc.lines.push([0, cy - dy, w, cy - dy], [0, cy + dy, w, cy + dy]);
+                } else {
+                    desc.minorLines.push([cx - dx, 0, cx - dx, h], [cx + dx, 0, cx + dx, h]);
+                    desc.minorLines.push([0, cy - dy, w, cy - dy], [0, cy + dy, w, cy + dy]);
+                }
+                desc.guidesV.push(cx - dx, cx + dx);
+                desc.guidesH.push(cy - dy, cy + dy);
+            }
+            desc.snapCells = {
+                xBounds: MathHelper.uniqueSortedNumbers(desc.guidesV, 0.5),
+                yBounds: MathHelper.uniqueSortedNumbers(desc.guidesH, 0.5)
+            };
+            return desc;
+        }
+    });
+
+    // 12. Curvilinear 4/5-Pt Fisheye
+    Reg.register({
+        id: "curvilinear5pt",
+        layerName: "SwissGrid_Curvilinear5Pt",
+        displayName: "Curvilinear 5-Pt",
+        category: "HUD & Blueprint",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var cx = w * 0.5, cy = h * 0.5;
+            var rx = w * 0.48, ry = h * 0.48;
+            var segs = opts.isPreview ? 12 : 20;
+            var curveCount = opts.isPreview ? 2 : 3;
+
+            // Outer horizon/sphere oval + center cross axes
+            desc.ellipses.push({ cx: cx, cy: cy, rx: rx, ry: ry });
+            desc.lines.push([cx - rx, cy, cx + rx, cy], [cx, cy - ry, cx, cy + ry]);
+
+            // Curved horizontal & vertical meridians converging to perimeter VPs
+            for (var k = 1; k <= curveCount; k++) {
+                var frac = k / (curveCount + 1);
+                var archX = rx * frac;
+                var archY = ry * frac;
+
+                var plTop = [], plBot = [], plLeft = [], plRight = [];
+                for (var s = 0; s <= segs; s++) {
+                    var u = -1 + (2 * s) / segs; // -1 .. +1
+                    var sag = Math.sqrt(Math.max(0, 1 - u * u));
+                    plTop.push([cx + u * rx, cy - archY * sag]);
+                    plBot.push([cx + u * rx, cy + archY * sag]);
+                    plLeft.push([cx - archX * sag, cy + u * ry]);
+                    plRight.push([cx + archX * sag, cy + u * ry]);
+                }
+                desc.polylines.push(plTop, plBot, plLeft, plRight);
+            }
+            var dotR = Math.max(2.5, Math.min(w, h) * 0.012);
+            desc.dots.push({ x: cx, y: cy, r: dotR, style: "dot" });
+            return desc;
+        }
+    });
+
+    // =========================================================================
+    // D. MULTI-PLATFORM CINEMA & EDITORIAL FRAMING (category: "Cinema & Broadcast")
+    // =========================================================================
+
+    // 13. Multi-Aspect Overlay (16:9 + 4:5 + 9:16)
+    Reg.register({
+        id: "multiaspect",
+        layerName: "SwissGrid_MultiAspect",
+        displayName: "Multi-Aspect 16:9/4:5/9:16",
+        category: "Cinema & Broadcast",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b169 = Geo.fitAspectRect(w, h, 16 / 9);
+            var b45 = Geo.fitAspectRect(w, h, 4 / 5);
+            var b916 = Geo.fitAspectRect(w, h, 9 / 16);
+
+            Geo.addRectLines(desc, b169.x, b169.y, b169.w, b169.h);
+            Geo.addRectLines(desc, b45.x, b45.y, b45.w, b45.h);
+            Geo.addRectLines(desc, b916.x, b916.y, b916.w, b916.h);
+
+            // Inner 9:16 safe center rectangle as tint zone
+            addClosedRect(desc, b916.x, b916.y, b916.w, b916.h, 0, true);
+
+            desc.matteRect = { x: b916.x, y: b916.y, w: b916.w, h: b916.h };
+            desc.guidesV = [b169.x, b45.x, b916.x, w * 0.5, b916.x + b916.w, b45.x + b45.w, b169.x + b169.w];
+            desc.guidesH = [b916.y, b45.y, b169.y, h * 0.5, b169.y + b169.h, b45.y + b45.h, b916.y + b916.h];
+            desc.snapCells = { xBounds: [b916.x, w * 0.5, b916.x + b916.w], yBounds: [b169.y, h * 0.5, b169.y + b169.h] };
+
+            desc.labels = [
+                { text: "16:9", x: b169.x + b169.w * 0.08, y: b169.y + b169.h * 0.07, align: "left", role: "aspect" },
+                { text: "4:5", x: b45.x + b45.w * 0.12, y: b45.y + b45.h * 0.07, align: "left", role: "aspect" },
+                { text: "9:16", x: b916.x + b916.w * 0.5, y: b916.y + b916.h * 0.05, align: "center", role: "aspect" }
+            ];
+            return desc;
+        }
+    });
+
+    // 14. Headroom & Eye-Line
+    Reg.register({
+        id: "headroomeye",
+        layerName: "SwissGrid_HeadroomEye",
+        displayName: "Headroom & Eye-Line",
+        category: "Cinema & Broadcast",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var headY = h * 0.10;
+            var eyeTopY = h * 0.30;
+            var eyeBotY = h * 0.36;
+            var shoulderY = h * 0.65;
+            var leftLook = w * 0.333;
+            var rightLook = w * 0.667;
+
+            desc.lines.push([0, headY, w, headY]);
+            desc.lines.push([0, eyeTopY, w, eyeTopY], [0, eyeBotY, w, eyeBotY]);
+            desc.minorLines.push([0, shoulderY, w, shoulderY]);
+            desc.lines.push([leftLook, 0, leftLook, h], [rightLook, 0, rightLook, h]);
+
+            addClosedRect(desc, leftLook, eyeTopY, rightLook - leftLook, eyeBotY - eyeTopY, 0, true);
+
+            desc.guidesV = [leftLook, w * 0.5, rightLook];
+            desc.guidesH = [headY, eyeTopY, eyeBotY, shoulderY];
+            desc.snapCells = { xBounds: [0, leftLook, rightLook, w], yBounds: [headY, eyeTopY, eyeBotY, shoulderY, h] };
+            desc.labels = [
+                { text: "HEADROOM", x: w * 0.5, y: headY * 0.6, align: "center", role: "aspect" },
+                { text: "EYE-LINE BAND", x: w * 0.5, y: (eyeTopY + eyeBotY) * 0.5, align: "center", role: "aspect" }
+            ];
+            return desc;
+        }
+    });
+
+    // 15. Split-Screen / Manga Panels
+    Reg.register({
+        id: "splitpanels",
+        layerName: "SwissGrid_SplitPanels",
+        displayName: "Split / Manga Panels",
+        category: "Cinema & Broadcast",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var base = Math.min(w, h);
+            var m = base * 0.04;
+            var g = base * 0.022;
+            var aw = w - m * 2;
+            var ah = h - m * 2;
+
+            // Top wide panel + bottom 3-panel row with dynamic diagonal cinematic slash
+            var topH = (ah - g) * 0.44;
+            var botY = m + topH + g;
+            var botH = ah - topH - g;
+
+            addClosedRect(desc, m, m, aw, topH, 0, true);
+
+            var p1W = (aw - g * 2) * 0.34;
+            var p2W = (aw - g * 2) * 0.33;
+            var p3W = aw - g * 2 - p1W - p2W;
+
+            var x1 = m;
+            var x2 = x1 + p1W + g;
+            var x3 = x2 + p2W + g;
+
+            addClosedRect(desc, x1, botY, p1W, botH, 0, true);
+            addClosedRect(desc, x2, botY, p2W, botH, 0, true);
+            addClosedRect(desc, x3, botY, p3W, botH, 0, true);
+
+            // Dynamic diagonal slash accent across top panel
+            var slashOff = aw * 0.08;
+            desc.lines.push([m + aw * 0.5 - slashOff, m, m + aw * 0.5 + slashOff, m + topH]);
+            return desc;
+        }
+    });
+
+    // =========================================================================
+    // E. ILLUSTRATION, ARCHITECTURE & GENERATIVE GEOMETRY (category: "Generative & Arch")
+    // =========================================================================
+
+    // 16. Axonometric / Military 45 deg
+    Reg.register({
+        id: "axo45",
+        layerName: "SwissGrid_Axo45",
+        displayName: "Axonometric 45 deg",
+        category: "Generative & Arch",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxPerDir = Math.max(4, Math.floor((opts.maxPrimitives || 120) / 3));
+            var step = Geo.calcProportionalStep(w, h, 0.09, 10, maxPerDir, w + h);
+
+            for (var x = step; x < w; x += step) {
+                desc.minorLines.push([x, 0, x, h]);
+            }
+            for (var c1 = -w; c1 < h; c1 += step) {
+                desc.lines.push([0, c1, w, w + c1]);
+            }
+            for (var c2 = 0; c2 < h + w; c2 += step) {
+                desc.lines.push([0, c2, w, c2 - w]);
+            }
+            return desc;
+        }
+    });
+
+    // 17. Sacred Geometry / Mandala
+    Reg.register({
+        id: "sacredgeo",
+        layerName: "SwissGrid_SacredGeo",
+        displayName: "Sacred Geo / Mandala",
+        category: "Generative & Arch",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var cx = w * 0.5, cy = h * 0.5;
+            var baseR = Math.min(w, h) * 0.22;
+
+            // Center circle + 6-petal Flower of Life ring + outer boundary circle
+            desc.ellipses.push({ cx: cx, cy: cy, rx: baseR, ry: baseR });
+            desc.ellipses.push({ cx: cx, cy: cy, rx: baseR * 2, ry: baseR * 2 });
+
+            for (var k = 0; k < 6; k++) {
+                var ang = (Math.PI / 3) * k;
+                desc.ellipses.push({
+                    cx: cx + baseR * Math.cos(ang),
+                    cy: cy + baseR * Math.sin(ang),
+                    rx: baseR,
+                    ry: baseR
+                });
+            }
+
+            // 12-fold symmetry axes (8-fold in preview)
+            var folds = opts.isPreview ? 4 : 6;
+            var rMax = baseR * 2.15;
+            for (var f = 0; f < folds; f++) {
+                var a = (Math.PI / folds) * f;
+                desc.minorLines.push([
+                    cx - rMax * Math.cos(a), cy - rMax * Math.sin(a),
+                    cx + rMax * Math.cos(a), cy + rMax * Math.sin(a)
+                ]);
+            }
+            return desc;
+        }
+    });
+
+    // 18. Sine-Wave / Fluid Grid
+    Reg.register({
+        id: "sinewavegrid",
+        layerName: "SwissGrid_SineWave",
+        displayName: "Sine-Wave / Fluid",
+        category: "Generative & Arch",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var waveCount = opts.isPreview ? 5 : 9;
+            var segs = opts.isPreview ? 18 : 36;
+            var amp = h * 0.06;
+            var freq = 2.0;
+
+            for (var i = 1; i <= waveCount; i++) {
+                var baseY = (h * i) / (waveCount + 1);
+                var pts = [];
+                for (var s = 0; s <= segs; s++) {
+                    var t = s / segs;
+                    var px = t * w;
+                    var py = baseY + amp * Math.sin(t * Math.PI * 2 * freq + i * 0.35);
+                    pts.push([px, py]);
+                }
+                desc.polylines.push(pts);
+            }
+            desc.minorLines.push([w * 0.5, 0, w * 0.5, h], [0, h * 0.5, w, h * 0.5]);
+            return desc;
+        }
+    });
+
+    // 19. Golden-Angle Scatter (Phyllotaxis)
+    Reg.register({
+        id: "phyllotaxis",
+        layerName: "SwissGrid_Phyllotaxis",
+        displayName: "Golden-Angle Scatter",
+        category: "Generative & Arch",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var count = opts.isPreview ? 26 : 110;
+            var cx = w * 0.5, cy = h * 0.5;
+            var maxR = Math.min(w, h) * 0.45;
+            var goldenAngle = 137.507764 * (Math.PI / 180);
+            var dotR = Math.max(1.5, Math.min(w, h) * (opts.isPreview ? 0.022 : 0.008));
+
+            for (var n = 0; n < count; n++) {
+                var r = maxR * Math.sqrt((n + 0.5) / count);
+                var theta = n * goldenAngle;
+                desc.dots.push({
+                    x: cx + r * Math.cos(theta),
+                    y: cy + r * Math.sin(theta),
+                    r: dotR,
+                    style: "dot"
+                });
+            }
+            desc.minorLines.push([cx, 0, cx, h], [0, cy, w, cy]);
+            return desc;
+        }
+    });
+})(SwissStudio);

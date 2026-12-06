@@ -1,0 +1,603 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 01_polyfills_utils.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 01_polyfills_utils.jsxinc
+ * Strict ES3 Polyfills & Utilities: JSONHelper, ArrayHelper, StringHelper, MathHelper, ColorHelper
+ */
+(function(S) {
+    var ArrayHelper = {
+        isArray: function(obj) {
+            return Object.prototype.toString.call(obj) === "[object Array]";
+        },
+        indexOf: function(arr, item, fromIndex) {
+            if (!arr || !arr.length) return -1;
+            var start = (typeof fromIndex === "number") ? fromIndex : 0;
+            if (start < 0) start = Math.max(0, arr.length + start);
+            for (var i = start; i < arr.length; i++) {
+                if (arr[i] === item) return i;
+            }
+            return -1;
+        },
+        clone: function(arr) {
+            if (!arr) return [];
+            var out = [];
+            for (var i = 0; i < arr.length; i++) {
+                out.push(arr[i]);
+            }
+            return out;
+        }
+    };
+
+    var StringHelper = {
+        trim: function(str) {
+            if (str === null || typeof str === "undefined") return "";
+            return String(str).replace(/^\s+|\s+$/g, "");
+        },
+        toLower: function(str) {
+            if (str === null || typeof str === "undefined") return "";
+            return String(str).toLowerCase();
+        },
+        contains: function(haystack, needle) {
+            if (!needle) return true;
+            return StringHelper.toLower(haystack).indexOf(StringHelper.toLower(needle)) !== -1;
+        },
+        startsWith: function(str, prefix) {
+            if (str === null || typeof str === "undefined") return false;
+            var s = String(str);
+            var p = String(prefix);
+            return s.indexOf(p) === 0;
+        }
+    };
+
+    var MathHelper = {
+        clamp: function(val, minVal, maxVal) {
+            if (isNaN(val)) return minVal;
+            if (val < minVal) return minVal;
+            if (val > maxVal) return maxVal;
+            return val;
+        },
+        round: function(val) {
+            return Math.round(val);
+        },
+        approxEqual: function(a, b, eps) {
+            var tol = (typeof eps === "number") ? eps : 0.001;
+            return Math.abs(a - b) <= tol;
+        },
+        uniqueSortedNumbers: function(arr, eps) {
+            if (!arr || arr.length === 0) return [];
+            var tol = (typeof eps === "number") ? eps : 0.01;
+            var copy = ArrayHelper.clone(arr);
+            copy.sort(function(a, b) { return a - b; });
+            var res = [copy[0]];
+            for (var i = 1; i < copy.length; i++) {
+                if (Math.abs(copy[i] - res[res.length - 1]) > tol) {
+                    res.push(copy[i]);
+                }
+            }
+            return res;
+        }
+    };
+
+    var ColorHelper = {
+        toRGBA: function(rgb, alpha) {
+            var a = (typeof alpha === "number") ? MathHelper.clamp(alpha, 0, 1) : 1;
+            if (!rgb || rgb.length < 3) return [1, 1, 1, a];
+            return [
+                MathHelper.clamp(Number(rgb[0]), 0, 1),
+                MathHelper.clamp(Number(rgb[1]), 0, 1),
+                MathHelper.clamp(Number(rgb[2]), 0, 1),
+                a
+            ];
+        },
+        toAEColor: function(rgb) {
+            if (!rgb || rgb.length < 3) return [1, 1, 1];
+            return [
+                MathHelper.clamp(Number(rgb[0]), 0, 1),
+                MathHelper.clamp(Number(rgb[1]), 0, 1),
+                MathHelper.clamp(Number(rgb[2]), 0, 1)
+            ];
+        },
+        hexToRgb: function(hex) {
+            if (!hex) return [1, 1, 1];
+            var clean = String(hex).replace(/^#/, "");
+            if (clean.length === 3) {
+                clean = clean.charAt(0) + clean.charAt(0) +
+                        clean.charAt(1) + clean.charAt(1) +
+                        clean.charAt(2) + clean.charAt(2);
+            }
+            if (clean.length !== 6) return [1, 1, 1];
+            var num = parseInt(clean, 16);
+            if (isNaN(num)) return [1, 1, 1];
+            return ColorHelper.hexIntToRgb(num);
+        },
+        rgbToHexInt: function(rgb) {
+            var c = ColorHelper.toAEColor(rgb);
+            var r = Math.round(c[0] * 255) & 255;
+            var g = Math.round(c[1] * 255) & 255;
+            var b = Math.round(c[2] * 255) & 255;
+            return (r << 16) | (g << 8) | b;
+        },
+        hexIntToRgb: function(hexInt) {
+            var val = Number(hexInt) & 0xFFFFFF;
+            var r = ((val >> 16) & 255) / 255;
+            var g = ((val >> 8) & 255) / 255;
+            var b = (val & 255) / 255;
+            return [r, g, b];
+        },
+        rgbToHexString: function(rgb) {
+            var hexInt = ColorHelper.rgbToHexInt(rgb);
+            var hex = hexInt.toString(16).toUpperCase();
+            while (hex.length < 6) hex = "0" + hex;
+            return "#" + hex;
+        },
+        colorsEqual: function(c1, c2) {
+            if (!c1 || !c2 || c1.length < 3 || c2.length < 3) return false;
+            return MathHelper.approxEqual(c1[0], c2[0], 0.015) &&
+                   MathHelper.approxEqual(c1[1], c2[1], 0.015) &&
+                   MathHelper.approxEqual(c1[2], c2[2], 0.015);
+        }
+    };
+
+    // Safe ES3 Recursive JSON Serializer & Descent Parser (Zero bare eval)
+    var JSONHelper = (function() {
+        var escapable = /[\\\"\x00-\x1f\x7f-\x9f]/g;
+        var meta = {
+            "\b": "\\b",
+            "\t": "\\t",
+            "\n": "\\n",
+            "\f": "\\f",
+            "\r": "\\r",
+            "\"": "\\\"",
+            "\\": "\\\\"
+        };
+
+        function quote(str) {
+            escapable.lastIndex = 0;
+            return escapable.test(str)
+                ? "\"" + str.replace(escapable, function(a) {
+                    var c = meta[a];
+                    if (typeof c === "string") return c;
+                    var code = a.charCodeAt(0).toString(16);
+                    while (code.length < 4) code = "0" + code;
+                    return "\\u" + code;
+                }) + "\""
+                : "\"" + str + "\"";
+        }
+
+        function serialize(value) {
+            var type = typeof value;
+            if (value === null) return "null";
+            if (type === "boolean") return value ? "true" : "false";
+            if (type === "number") return isFinite(value) ? String(value) : "null";
+            if (type === "string") return quote(value);
+            if (type === "undefined" || type === "function") return undefined;
+
+            if (ArrayHelper.isArray(value)) {
+                var arrParts = [];
+                for (var i = 0; i < value.length; i++) {
+                    var elem = serialize(value[i]);
+                    arrParts.push(typeof elem === "undefined" ? "null" : elem);
+                }
+                return "[" + arrParts.join(",") + "]";
+            }
+
+            if (type === "object") {
+                var objParts = [];
+                for (var k in value) {
+                    if (Object.prototype.hasOwnProperty.call(value, k)) {
+                        var v = serialize(value[k]);
+                        if (typeof v !== "undefined") {
+                            objParts.push(quote(String(k)) + ":" + v);
+                        }
+                    }
+                }
+                return "{" + objParts.join(",") + "}";
+            }
+            return undefined;
+        }
+
+        function parse(source) {
+            var text = String(source);
+            var at = 0;
+            var ch = " ";
+            var escapee = {
+                "\"": "\"",
+                "\\": "\\",
+                "/": "/",
+                "b": "\b",
+                "f": "\f",
+                "n": "\n",
+                "r": "\r",
+                "t": "\t"
+            };
+
+            function error(m) {
+                throw new Error("JSON Parse Error: " + m + " at pos " + at);
+            }
+
+            function next(c) {
+                if (c && c !== ch) {
+                    error("Expected '" + c + "' instead of '" + ch + "'");
+                }
+                ch = text.charAt(at);
+                at += 1;
+                return ch;
+            }
+
+            function white() {
+                while (ch && ch <= " ") {
+                    next();
+                }
+            }
+
+            function readString() {
+                var hex, i, str = "", uffff;
+                if (ch === "\"") {
+                    while (next()) {
+                        if (ch === "\"") {
+                            next();
+                            return str;
+                        }
+                        if (ch === "\\") {
+                            next();
+                            if (ch === "u") {
+                                uffff = 0;
+                                for (i = 0; i < 4; i += 1) {
+                                    hex = parseInt(next(), 16);
+                                    if (!isFinite(hex)) break;
+                                    uffff = uffff * 16 + hex;
+                                }
+                                str += String.fromCharCode(uffff);
+                            } else if (typeof escapee[ch] === "string") {
+                                str += escapee[ch];
+                            } else {
+                                break;
+                            }
+                        } else {
+                            str += ch;
+                        }
+                    }
+                }
+                error("Bad string");
+            }
+
+            function readNumber() {
+                var numStr = "";
+                if (ch === "-") {
+                    numStr = "-";
+                    next("-");
+                }
+                while (ch >= "0" && ch <= "9") {
+                    numStr += ch;
+                    next();
+                }
+                if (ch === ".") {
+                    numStr += ".";
+                    while (next() && ch >= "0" && ch <= "9") {
+                        numStr += ch;
+                    }
+                }
+                if (ch === "e" || ch === "E") {
+                    numStr += ch;
+                    next();
+                    if (ch === "-" || ch === "+") {
+                        numStr += ch;
+                        next();
+                    }
+                    while (ch >= "0" && ch <= "9") {
+                        numStr += ch;
+                        next();
+                    }
+                }
+                var num = Number(numStr);
+                if (!isFinite(num) || numStr === "" || numStr === "-") {
+                    error("Bad number");
+                }
+                return num;
+            }
+
+            function readWord() {
+                switch (ch) {
+                    case "t":
+                        next("t"); next("r"); next("u"); next("e");
+                        return true;
+                    case "f":
+                        next("f"); next("a"); next("l"); next("s"); next("e");
+                        return false;
+                    case "n":
+                        next("n"); next("u"); next("l"); next("l");
+                        return null;
+                }
+                error("Unexpected '" + ch + "'");
+            }
+
+            function readArray() {
+                var arr = [];
+                if (ch === "[") {
+                    next("[");
+                    white();
+                    if (ch === "]") {
+                        next("]");
+                        return arr;
+                    }
+                    while (ch) {
+                        arr.push(readValue());
+                        white();
+                        if (ch === "]") {
+                            next("]");
+                            return arr;
+                        }
+                        next(",");
+                        white();
+                    }
+                }
+                error("Bad array");
+            }
+
+            function readObject() {
+                var key, obj = {};
+                if (ch === "{") {
+                    next("{");
+                    white();
+                    if (ch === "}") {
+                        next("}");
+                        return obj;
+                    }
+                    while (ch) {
+                        key = readString();
+                        white();
+                        next(":");
+                        obj[key] = readValue();
+                        white();
+                        if (ch === "}") {
+                            next("}");
+                            return obj;
+                        }
+                        next(",");
+                        white();
+                    }
+                }
+                error("Bad object");
+            }
+
+            function readValue() {
+                white();
+                switch (ch) {
+                    case "{": return readObject();
+                    case "[": return readArray();
+                    case "\"": return readString();
+                    case "-": return readNumber();
+                    default:
+                        return (ch >= "0" && ch <= "9") ? readNumber() : readWord();
+                }
+            }
+
+            var result = readValue();
+            white();
+            if (ch) {
+                error("Syntax error");
+            }
+            return result;
+        }
+
+        return {
+            stringify: function(value) {
+                var res = serialize(value);
+                return (typeof res === "undefined") ? "null" : res;
+            },
+            parse: function(text) {
+                return parse(text);
+            }
+        };
+    })();
+
+    // =========================================================================
+    // Persistent File Logger & After Effects Event Tracer
+    // =========================================================================
+    var Logger = (function() {
+        var _logFile = null;
+        var _logDir = null;
+        var _initialized = false;
+        var _buffer = [];
+        var _maxBuffer = 200;
+
+        function pad2(n) {
+            return (n < 10) ? ("0" + n) : String(n);
+        }
+        function pad3(n) {
+            if (n < 10) return "00" + n;
+            if (n < 100) return "0" + n;
+            return String(n);
+        }
+        function timestamp() {
+            var d = new Date();
+            return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+                   pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds()) + "." + pad3(d.getMilliseconds());
+        }
+
+        function tryFolderWritable(folderPath) {
+            try {
+                var fld = new Folder(folderPath);
+                if (!fld.exists) {
+                    if (!fld.create()) return null;
+                }
+                var testFile = new File(fld.fsName + "/SwissLayoutStudioPro.log");
+                testFile.encoding = "UTF-8";
+                if (testFile.exists && testFile.length > 400000) {
+                    testFile.open("w");
+                    testFile.write("--- Log rotated at " + timestamp() + " ---\n");
+                    testFile.close();
+                }
+                if (testFile.open("a")) {
+                    testFile.write("");
+                    testFile.close();
+                    return { dir: fld, file: testFile };
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        function ensureInit() {
+            if (_initialized) return;
+            _initialized = true;
+
+            var candidates = [];
+            try {
+                if (typeof $.fileName === "string" && $.fileName.length > 0) {
+                    var scriptFile = new File($.fileName);
+                    if (scriptFile && scriptFile.parent) {
+                        var parentFld = scriptFile.parent;
+                        // If loaded from (SwissGrid_Modules), place log folder alongside main script
+                        if (parentFld.name === "(SwissGrid_Modules)" && parentFld.parent) {
+                            parentFld = parentFld.parent;
+                        }
+                        candidates.push(parentFld.fsName + "/(SwissGrid_Logs)");
+                    }
+                }
+            } catch (ePath) {}
+
+            try {
+                if (Folder && Folder.userData) {
+                    candidates.push(Folder.userData.fsName + "/Adobe/After Effects/SwissGrid_Logs");
+                }
+            } catch (eUD) {}
+
+            try {
+                if (Folder && Folder.temp) {
+                    candidates.push(Folder.temp.fsName + "/SwissGrid_Logs");
+                }
+            } catch (eTmp) {}
+
+            for (var i = 0; i < candidates.length; i++) {
+                var res = tryFolderWritable(candidates[i]);
+                if (res) {
+                    _logDir = res.dir;
+                    _logFile = res.file;
+                    break;
+                }
+            }
+
+            writeRaw("\n======================================================================");
+            writeRaw("SESSION START | Swiss Layout Studio Pro v" + (S.version || "8.0.0") + " | " + timestamp());
+            try {
+                writeRaw("ENV | AE=" + ((typeof app !== "undefined" && app.version) ? app.version : "?") +
+                         " | OS=" + ((typeof $ !== "undefined" && $.os) ? $.os : "?") +
+                         " | Script=" + ((typeof $.fileName === "string") ? $.fileName : "?") +
+                         " | LogFile=" + (_logFile ? _logFile.fsName : "NONE"));
+            } catch (eEnv) {}
+            writeRaw("======================================================================");
+        }
+
+        function writeRaw(line) {
+            _buffer.push(line);
+            if (_buffer.length > _maxBuffer) _buffer.shift();
+            if (!_logFile) return;
+            try {
+                _logFile.encoding = "UTF-8";
+                if (_logFile.open("a")) {
+                    _logFile.writeln(line);
+                    _logFile.close();
+                }
+            } catch (e) {}
+        }
+
+        function formatError(err) {
+            if (!err) return "";
+            if (typeof err === "string") return err;
+            var parts = [];
+            if (err.message) parts.push("msg=" + err.message);
+            else if (err.description) parts.push("desc=" + err.description);
+            if (typeof err.line !== "undefined") parts.push("line=" + err.line);
+            if (err.fileName) parts.push("file=" + err.fileName);
+            try {
+                if (typeof $ !== "undefined" && $.stack) {
+                    parts.push("stack=" + String($.stack).replace(/\r?\n/g, " -> "));
+                }
+            } catch (eStk) {}
+            return parts.join(" | ");
+        }
+
+        function log(level, category, msg, err) {
+            ensureInit();
+            var line = "[" + timestamp() + "] [" + level + "] [" + category + "] " + String(msg || "");
+            if (err) {
+                line += " || ERR: " + formatError(err);
+            }
+            writeRaw(line);
+        }
+
+        function snapshotAEState(tag) {
+            ensureInit();
+            try {
+                if (typeof app === "undefined" || !app || !app.project) {
+                    log("AE_STATE", tag || "SNAPSHOT", "app.project unavailable");
+                    return;
+                }
+                var proj = app.project;
+                var item = proj.activeItem;
+                var itemDesc = "activeItem=null";
+                if (item) {
+                    if (typeof CompItem !== "undefined" && item instanceof CompItem) {
+                        var selNames = [];
+                        try {
+                            for (var i = 0; i < item.selectedLayers.length && i < 6; i++) {
+                                selNames.push(item.selectedLayers[i].name + "(#" + item.selectedLayers[i].index + ")");
+                            }
+                        } catch (eSel) {}
+                        itemDesc = "Comp=\"" + item.name + "\" " + item.width + "x" + item.height +
+                                   " PAR=" + Number(item.pixelAspect).toFixed(3) +
+                                   " t=" + Number(item.time).toFixed(2) + "s" +
+                                   " layers=" + item.numLayers +
+                                   " sel=[" + selNames.join(", ") + "]" +
+                                   " hideShy=" + item.hideShyLayers;
+                    } else {
+                        itemDesc = "activeItem=" + (item.name || "unknown");
+                    }
+                }
+                log("AE_STATE", tag || "SNAPSHOT", "projItems=" + proj.numItems + " | " + itemDesc);
+            } catch (e) {
+                log("WARN", "AE_STATE", "snapshot failed", e);
+            }
+        }
+
+        // Initialize immediately when module loads
+        ensureInit();
+
+        return {
+            info: function(cat, msg) { log("INFO", cat, msg); },
+            warn: function(cat, msg, err) { log("WARN", cat, msg, err); },
+            error: function(cat, msg, err) { log("ERROR", cat, msg, err); },
+            aeEvent: function(name, detail) { log("AE_EVENT", name, detail || ""); },
+            snapshotAEState: snapshotAEState,
+            getLogPath: function() {
+                ensureInit();
+                return _logFile ? _logFile.fsName : "";
+            },
+            getLogDir: function() {
+                ensureInit();
+                return _logDir ? _logDir.fsName : "";
+            },
+            openLogFolder: function() {
+                ensureInit();
+                if (_logDir && _logDir.exists) {
+                    try { _logDir.execute(); return true; } catch (e) {}
+                }
+                return false;
+            },
+            getRecentLines: function() {
+                return ArrayHelper.clone(_buffer);
+            }
+        };
+    })();
+
+    S.Logger = Logger;
+    S.Utils = {
+        ArrayHelper: ArrayHelper,
+        StringHelper: StringHelper,
+        MathHelper: MathHelper,
+        ColorHelper: ColorHelper,
+        JSONHelper: JSONHelper
+    };
+})(SwissStudio);

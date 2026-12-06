@@ -1,0 +1,1812 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 09_ui_controller.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 09_ui_controller.jsxinc
+ * ThemeCache (per-control cached Brush/Pen) & ScriptUI Controller
+ * 3-Tab Dock-Friendly UI, Tab-Aware Show/Hide, Responsive Narrow-Panel Menu Wrapping,
+ * Adaptive Multi-Column Thumbnails, Zero-Flicker Redraws, Clipped Scrolling, & AE Event Logging.
+ */
+(function(S) {
+    var Utils = S.Utils;
+    var ColorHelper = Utils.ColorHelper;
+    var MathHelper = Utils.MathHelper;
+    var StringHelper = Utils.StringHelper;
+    var Config = S.Config;
+    var Storage = S.Storage;
+    var GridRegistry = S.GridRegistry;
+    var GeometryEngine = S.GeometryEngine;
+    var AEAdapter = S.AEAdapter;
+    var SnapEngine = S.SnapEngine;
+    var PresetManager = S.PresetManager;
+    var RenderStyling = S.RenderStyling;
+    var Logger = S.Logger;
+
+    var NARROW_THRESHOLD = 395;
+
+    // =========================================================================
+    // ThemeCache: Allocates Brushes & Pens once per ScriptUIGraphics control
+    // =========================================================================
+    function getControlTheme(ctrl) {
+        if (ctrl.__swissTheme) return ctrl.__swissTheme;
+        var g = ctrl.graphics;
+        var brushCache = {};
+
+        var cache = {
+            bgCard: g.newBrush(g.BrushType.SOLID_COLOR, [0.07, 0.07, 0.08, 1]),
+            bgCardActive: g.newBrush(g.BrushType.SOLID_COLOR, [0.15, 0.08, 0.03, 1]),
+            penBorder: g.newPen(g.PenType.SOLID_COLOR, [0.20, 0.20, 0.23, 1], 1),
+            penBorderActive: g.newPen(g.PenType.SOLID_COLOR, [1.0, 0.37, 0.0, 1], 2),
+            penLine: g.newPen(g.PenType.SOLID_COLOR, [0.44, 0.44, 0.48, 0.80], 1.15),
+            penMinorLine: g.newPen(g.PenType.SOLID_COLOR, [0.30, 0.30, 0.34, 0.55], 0.85),
+            penLineActive: g.newPen(g.PenType.SOLID_COLOR, [1.0, 0.48, 0.08, 0.96], 1.35),
+            penMinorActive: g.newPen(g.PenType.SOLID_COLOR, [1.0, 0.48, 0.08, 0.55], 0.95),
+            penAccentDot: g.newBrush(g.BrushType.SOLID_COLOR, [1.0, 0.42, 0.05, 1]),
+            dotDim: g.newBrush(g.BrushType.SOLID_COLOR, [0.55, 0.55, 0.60, 0.85]),
+            penSwatchSel: g.newPen(g.PenType.SOLID_COLOR, [1, 1, 1, 1], 2),
+            penSwatchDim: g.newPen(g.PenType.SOLID_COLOR, [0.25, 0.25, 0.28, 1], 1),
+
+            getBrush: function(rgb, alpha) {
+                var key = ColorHelper.rgbToHexString(rgb) + "_" + (typeof alpha === "number" ? alpha.toFixed(2) : "1.00");
+                if (!brushCache[key]) {
+                    brushCache[key] = g.newBrush(g.BrushType.SOLID_COLOR, ColorHelper.toRGBA(rgb, alpha));
+                }
+                return brushCache[key];
+            }
+        };
+        ctrl.__swissTheme = cache;
+        return cache;
+    }
+
+    // =========================================================================
+    // Vector Thumbnail Renderer (Draws directly from GeometryEngine)
+    // =========================================================================
+    function drawThumbnail(ctrl, gridDef, isActive, flipH, flipV, rotationDeg) {
+        try {
+            var theme = getControlTheme(ctrl);
+            var g = ctrl.graphics;
+            var sz = ctrl.size;
+            var w = (sz && sz[0] > 4) ? sz[0] : (ctrl.preferredSize ? ctrl.preferredSize[0] : 100);
+            var h = (sz && sz[1] > 4) ? sz[1] : (ctrl.preferredSize ? ctrl.preferredSize[1] : 62);
+            if (w <= 4 || h <= 4) return;
+
+            g.newPath();
+            g.rectPath(0, 0, w, h);
+            g.fillPath(isActive ? theme.bgCardActive : theme.bgCard);
+
+            var linePen = isActive ? theme.penLineActive : theme.penLine;
+            var pad = 4;
+            var innerW = Math.max(8, w - pad * 2);
+            var innerH = Math.max(8, h - pad * 2);
+
+            var desc = GeometryEngine.getGeometry(gridDef.id, innerW, innerH, {
+                isPreview: true,
+                maxPrimitives: 30,
+                flipH: flipH,
+                flipV: flipV,
+                rotationDeg: rotationDeg
+            });
+
+            if (desc) {
+                var i;
+                var minorPen = isActive ? theme.penMinorActive : theme.penMinorLine;
+                if (desc.minorLines) {
+                    for (i = 0; i < desc.minorLines.length; i++) {
+                        var mln = desc.minorLines[i];
+                        g.newPath();
+                        g.moveTo(pad + mln[0], pad + mln[1]);
+                        g.lineTo(pad + mln[2], pad + mln[3]);
+                        g.strokePath(minorPen);
+                    }
+                }
+                if (desc.lines) {
+                    for (i = 0; i < desc.lines.length; i++) {
+                        var ln = desc.lines[i];
+                        g.newPath();
+                        g.moveTo(pad + ln[0], pad + ln[1]);
+                        g.lineTo(pad + ln[2], pad + ln[3]);
+                        g.strokePath(linePen);
+                    }
+                }
+                if (desc.rects) {
+                    for (i = 0; i < desc.rects.length; i++) {
+                        var rc = desc.rects[i];
+                        g.newPath();
+                        g.rectPath(pad + rc.x, pad + rc.y, rc.w, rc.h);
+                        g.strokePath(linePen);
+                    }
+                }
+                if (desc.polylines) {
+                    for (i = 0; i < desc.polylines.length; i++) {
+                        var pl = desc.polylines[i];
+                        if (pl && pl.length >= 2) {
+                            g.newPath();
+                            g.moveTo(pad + pl[0][0], pad + pl[0][1]);
+                            for (var pi = 1; pi < pl.length; pi++) {
+                                g.lineTo(pad + pl[pi][0], pad + pl[pi][1]);
+                            }
+                            g.strokePath(linePen);
+                        }
+                    }
+                }
+                if (desc.ellipses) {
+                    for (i = 0; i < desc.ellipses.length; i++) {
+                        var el = desc.ellipses[i];
+                        g.newPath();
+                        g.ellipsePath(pad + el.cx - el.rx, pad + el.cy - el.ry, el.rx * 2, el.ry * 2);
+                        g.strokePath(linePen);
+                    }
+                }
+                if (desc.arcs) {
+                    for (i = 0; i < desc.arcs.length; i++) {
+                        var arc = desc.arcs[i];
+                        var segs = arc.segments || 10;
+                        var rx = (typeof arc.rx === "number") ? arc.rx : arc.r;
+                        var ry = (typeof arc.ry === "number") ? arc.ry : arc.r;
+                        var lx = pad + arc.cx + rx * Math.cos(arc.startAngle);
+                        var ly = pad + arc.cy + ry * Math.sin(arc.startAngle);
+                        g.newPath();
+                        g.moveTo(lx, ly);
+                        for (var s = 1; s <= segs; s++) {
+                            var theta = arc.startAngle + (arc.endAngle - arc.startAngle) * (s / segs);
+                            g.lineTo(pad + arc.cx + rx * Math.cos(theta), pad + arc.cy + ry * Math.sin(theta));
+                        }
+                        g.strokePath(linePen);
+                    }
+                }
+                if (desc.dots) {
+                    var dotBrush = isActive ? theme.penAccentDot : theme.dotDim;
+                    for (i = 0; i < desc.dots.length; i++) {
+                        var dt = desc.dots[i];
+                        if (dt.style === "cross") {
+                            var r = Math.max(2, dt.r);
+                            g.newPath();
+                            g.moveTo(pad + dt.x - r, pad + dt.y);
+                            g.lineTo(pad + dt.x + r, pad + dt.y);
+                            g.strokePath(linePen);
+                            g.newPath();
+                            g.moveTo(pad + dt.x, pad + dt.y - r);
+                            g.lineTo(pad + dt.x, pad + dt.y + r);
+                            g.strokePath(linePen);
+                        } else {
+                            var dr = Math.max(1.5, dt.r);
+                            g.newPath();
+                            g.ellipsePath(pad + dt.x - dr, pad + dt.y - dr, dr * 2, dr * 2);
+                            g.fillPath(dotBrush);
+                        }
+                    }
+                }
+            }
+
+            // Border drawn last so edges stay crisp
+            g.newPath();
+            g.rectPath(0.5, 0.5, w - 1, h - 1);
+            g.strokePath(isActive ? theme.penBorderActive : theme.penBorder);
+
+            if (isActive) {
+                g.newPath();
+                g.ellipsePath(w - 9, 4, 5, 5);
+                g.fillPath(theme.penAccentDot);
+            }
+        } catch (err) {
+            if (!ctrl.__drawErrLogged && Logger) {
+                ctrl.__drawErrLogged = true;
+                Logger.error("UI_DRAW", "drawThumbnail failed for " + gridDef.id, err);
+            }
+        }
+    }
+
+    // =========================================================================
+    // UIController
+    // =========================================================================
+    var UIController = {
+        init: function(thisObj) {
+            if (Logger) {
+                Logger.info("UI", "UIController.init start | isPanel=" + (thisObj instanceof Panel));
+                Logger.snapshotAEState("UI_INIT");
+            }
+
+            var state = Storage.load();
+            var myPanel = (thisObj instanceof Panel)
+                ? thisObj
+                : new Window("palette", "Swiss Layout Studio Pro v" + S.version, undefined, { resizeable: true });
+
+            myPanel.orientation = "column";
+            myPanel.alignChildren = ["fill", "top"];
+            myPanel.spacing = 6;
+            myPanel.margins = 10;
+            myPanel.minimumSize = [225, 320];
+            myPanel.preferredSize = [440, 560];
+
+            var activeGridIds = {};
+            var swatchViews = [];
+            var customSwatchView = null;
+            var wrapGroups = [];
+            var isNarrowMode = false;
+            var isAdjusting = false;
+            var lastLayoutW = -1;
+            var lastLayoutH = -1;
+            var ddLineStyle = null;
+
+            function registerWrapGroup(grp, rowSpacing, colSpacing) {
+                grp.orientation = "row";
+                grp.alignChildren = ["left", "center"];
+                grp.spacing = (typeof rowSpacing === "number") ? rowSpacing : 6;
+                wrapGroups.push({
+                    grp: grp,
+                    rowSpacing: (typeof rowSpacing === "number") ? rowSpacing : 6,
+                    colSpacing: (typeof colSpacing === "number") ? colSpacing : 4
+                });
+                return grp;
+            }
+
+            function saveState() {
+                Storage.save(state);
+            }
+
+            function buildStyleOpts() {
+                return {
+                    color: state.activeColor,
+                    width: state.strokeWidth,
+                    opacity: state.opacity,
+                    dashed: state.dashed,
+                    letterboxMatte: state.letterboxMatte,
+                    responsiveMode: state.responsiveMode,
+                    shyGrids: state.shyGrids,
+                    mode: state.mode,
+                    scope: state.scope,
+                    flipH: state.flipH,
+                    flipV: state.flipV,
+                    rotationDeg: state.rotationDeg,
+                    lineStyle: state.lineStyle,
+                    majorMinor: state.majorMinor,
+                    minorScalePct: state.minorScalePct,
+                    minorOpacityPct: state.minorOpacityPct,
+                    minorDashed: state.minorDashed,
+                    blendMode: state.blendMode,
+                    tintEnabled: state.tintEnabled,
+                    tintOpacityPct: state.tintOpacityPct,
+                    cornerRadius: state.cornerRadius,
+                    globalSkew: state.globalSkew,
+                    renderableMode: state.renderableMode,
+                    overlayLabels: state.overlayLabels,
+                    trimDuration: state.trimDuration,
+                    trimSequential: state.trimSequential
+                };
+            }
+
+            function redrawSwatches() {
+                for (var i = 0; i < swatchViews.length; i++) {
+                    swatchViews[i].notify("onDraw");
+                }
+                if (customSwatchView) customSwatchView.notify("onDraw");
+            }
+
+            function applyLiveStyleToComp() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (comp) {
+                        AEAdapter.updateAllActiveStyles(comp, buildStyleOpts());
+                    }
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "applyLiveStyleToComp failed", e);
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // TOP COMPACT TOOLBAR (Wraps cleanly when panel width < 395px)
+            // -----------------------------------------------------------------
+            var toolbarRow1 = registerWrapGroup(myPanel.add("group"), 6, 4);
+
+            var tb1Left = toolbarRow1.add("group");
+            tb1Left.orientation = "row";
+            tb1Left.alignChildren = ["left", "center"];
+            tb1Left.spacing = 4;
+
+            var swatchGrp = tb1Left.add("group");
+            swatchGrp.orientation = "row";
+            swatchGrp.spacing = 4;
+
+            for (var sIdx = 0; sIdx < Config.PALETTE.length; sIdx++) {
+                (function(item, idx) {
+                    var sw = swatchGrp.add("customview", [0, 0, 20, 20]);
+                    sw.helpTip = item.name + " (" + item.hex + ")";
+                    swatchViews.push(sw);
+
+                    sw.onDraw = function() {
+                        try {
+                            var th = getControlTheme(this);
+                            var g = this.graphics;
+                            g.newPath();
+                            g.rectPath(0, 0, 20, 20);
+                            g.fillPath(th.getBrush(item.rgb, 1));
+                            var isSel = (state.selectedColorIndex === idx);
+                            g.newPath();
+                            g.rectPath(0.5, 0.5, 19, 19);
+                            g.strokePath(isSel ? th.penSwatchSel : th.penSwatchDim);
+                        } catch (e) {}
+                    };
+
+                    sw.addEventListener("mousedown", function(ev) {
+                        if (ev.button === 0) {
+                            state.selectedColorIndex = idx;
+                            state.activeColor = [item.rgb[0], item.rgb[1], item.rgb[2]];
+                            if (Logger) Logger.aeEvent("COLOR_SELECT", item.name + " " + item.hex);
+                            saveState();
+                            redrawSwatches();
+                            applyLiveStyleToComp();
+                        }
+                    });
+                })(Config.PALETTE[sIdx], sIdx);
+            }
+
+            customSwatchView = swatchGrp.add("customview", [0, 0, 20, 20]);
+            customSwatchView.helpTip = "Custom Color (click to select or pick)";
+            customSwatchView.onDraw = function() {
+                try {
+                    var th = getControlTheme(this);
+                    var g = this.graphics;
+                    g.newPath();
+                    g.rectPath(0, 0, 20, 20);
+                    g.fillPath(th.getBrush(state.customColor, 1));
+                    var isSel = (state.selectedColorIndex === -1);
+                    g.newPath();
+                    g.rectPath(0.5, 0.5, 19, 19);
+                    g.strokePath(isSel ? th.penSwatchSel : th.penSwatchDim);
+                } catch (e) {}
+            };
+            customSwatchView.addEventListener("mousedown", function(ev) {
+                if (ev.button === 0) {
+                    if (state.selectedColorIndex === -1) {
+                        var picked = $.colorPicker(ColorHelper.rgbToHexInt(state.customColor));
+                        if (picked !== -1) {
+                            state.customColor = ColorHelper.hexIntToRgb(picked);
+                        }
+                    }
+                    state.selectedColorIndex = -1;
+                    state.activeColor = [state.customColor[0], state.customColor[1], state.customColor[2]];
+                    if (Logger) Logger.aeEvent("COLOR_CUSTOM", ColorHelper.rgbToHexString(state.activeColor));
+                    saveState();
+                    redrawSwatches();
+                    applyLiveStyleToComp();
+                }
+            });
+
+            var btnPick = tb1Left.add("button", undefined, "Pick");
+            btnPick.preferredSize = [40, 22];
+            btnPick.helpTip = "Open Color Picker";
+            btnPick.onClick = function() {
+                var picked = $.colorPicker(ColorHelper.rgbToHexInt(state.activeColor));
+                if (picked !== -1) {
+                    state.customColor = ColorHelper.hexIntToRgb(picked);
+                    state.selectedColorIndex = -1;
+                    state.activeColor = [state.customColor[0], state.customColor[1], state.customColor[2]];
+                    if (Logger) Logger.aeEvent("COLOR_PICKED", ColorHelper.rgbToHexString(state.activeColor));
+                    saveState();
+                    redrawSwatches();
+                    applyLiveStyleToComp();
+                }
+            };
+
+            var tb1Right = toolbarRow1.add("group");
+            tb1Right.orientation = "row";
+            tb1Right.alignChildren = ["left", "center"];
+            tb1Right.spacing = 5;
+
+            tb1Right.add("statictext", undefined, "W:");
+            var edWidth = tb1Right.add("edittext", undefined, String(state.strokeWidth));
+            edWidth.characters = 3;
+            edWidth.helpTip = "Stroke Width (1-20 px)";
+            edWidth.onChange = function() {
+                var val = MathHelper.clamp(Math.round(Number(this.text) || 2), 1, 20);
+                state.strokeWidth = val;
+                this.text = String(val);
+                if (Logger) Logger.aeEvent("STROKE_WIDTH", String(val));
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            tb1Right.add("statictext", undefined, "Op:");
+            var edOpacity = tb1Right.add("edittext", undefined, String(state.opacity));
+            edOpacity.characters = 3;
+            edOpacity.helpTip = "Layer Opacity (10-100%)";
+            edOpacity.onChange = function() {
+                var val = MathHelper.clamp(Math.round(Number(this.text) || 100), 10, 100);
+                state.opacity = val;
+                this.text = String(val);
+                if (Logger) Logger.aeEvent("OPACITY", String(val));
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            var chkDashed = tb1Right.add("checkbox", undefined, "Dash");
+            chkDashed.value = !!state.dashed;
+            chkDashed.helpTip = "Dashed Stroke";
+            chkDashed.onClick = function() {
+                state.dashed = !!this.value;
+                state.lineStyle = state.dashed ? "Dashed" : "Solid";
+                if (ddLineStyle) {
+                    ddLineStyle.selection = state.dashed ? 1 : 0;
+                }
+                if (Logger) Logger.aeEvent("DASHED", String(state.dashed));
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            // Row 2: Mode, Flip H/V | Rotate 90, Show/Hide, Log
+            var toolbarRow2 = registerWrapGroup(myPanel.add("group"), 6, 4);
+
+            var tb2Left = toolbarRow2.add("group");
+            tb2Left.orientation = "row";
+            tb2Left.alignChildren = ["left", "center"];
+            tb2Left.spacing = 5;
+
+            var btnMode = tb2Left.add("button", undefined, state.mode === "solo" ? "Solo" : "Stack");
+            btnMode.preferredSize = [56, 22];
+            btnMode.helpTip = "Toggle Solo (replace active grid) vs Stack (layer multiple grids)";
+            btnMode.onClick = function() {
+                state.mode = (state.mode === "solo") ? "stack" : "solo";
+                this.text = (state.mode === "solo") ? "Solo" : "Stack";
+                if (Logger) Logger.aeEvent("MODE_CHANGE", state.mode);
+                saveState();
+            };
+
+            var chkFlipH = tb2Left.add("checkbox", undefined, "FlipH");
+            chkFlipH.value = !!state.flipH;
+            chkFlipH.onClick = function() {
+                state.flipH = !!this.value;
+                if (Logger) Logger.aeEvent("FLIP_H", String(state.flipH));
+                saveState();
+                redrawAllVisibleThumbnails();
+            };
+
+            var chkFlipV = tb2Left.add("checkbox", undefined, "FlipV");
+            chkFlipV.value = !!state.flipV;
+            chkFlipV.onClick = function() {
+                state.flipV = !!this.value;
+                if (Logger) Logger.aeEvent("FLIP_V", String(state.flipV));
+                saveState();
+                redrawAllVisibleThumbnails();
+            };
+
+            var tb2Right = toolbarRow2.add("group");
+            tb2Right.orientation = "row";
+            tb2Right.alignChildren = ["left", "center"];
+            tb2Right.spacing = 5;
+
+            var btnRot = tb2Right.add("button", undefined, "Rot " + state.rotationDeg + "\u00B0");
+            btnRot.preferredSize = [60, 22];
+            btnRot.helpTip = "Cycle Rotation (0 / 90 / 180 / 270 deg)";
+            btnRot.onClick = function() {
+                state.rotationDeg = (state.rotationDeg + 90) % 360;
+                this.text = "Rot " + state.rotationDeg + "\u00B0";
+                if (Logger) Logger.aeEvent("ROTATION", String(state.rotationDeg));
+                saveState();
+                redrawAllVisibleThumbnails();
+            };
+
+            var btnShowHide = tb2Right.add("button", undefined, "Show/Hide");
+            btnShowHide.preferredSize = [66, 22];
+            btnShowHide.helpTip = "Show/Hide Shape Grids (or Ruler Guides on Tab 2)";
+
+            var btnLog = tb2Right.add("button", undefined, "Log");
+            btnLog.preferredSize = [34, 22];
+            btnLog.helpTip = "Open Debug Log Folder";
+            btnLog.onClick = function() {
+                if (Logger) {
+                    Logger.snapshotAEState("USER_OPENED_LOG");
+                    var path = Logger.getLogPath();
+                    Logger.openLogFolder();
+                    alert("Debug Log File:\n" + path);
+                }
+            };
+
+            function showAboutDialog() {
+                var meta = Config.meta || {};
+                var dlg = new Window("dialog", "About " + (meta.name || "Swiss Layout Studio Pro"));
+                dlg.orientation = "column";
+                dlg.alignChildren = ["fill", "top"];
+                dlg.spacing = 8;
+                dlg.margins = 14;
+                dlg.preferredSize = [360, 220];
+
+                var titleTxt = dlg.add("statictext", undefined, (meta.name || "Swiss Layout Studio Pro") + "  v" + (meta.version || S.version));
+                titleTxt.alignment = ["left", "top"];
+
+                dlg.add("statictext", undefined, "Created by: " + (meta.author || "MR-TRADER-co") + "  |  License: " + (meta.license || "MIT") + " (" + (meta.year || "2026") + ")");
+                var descTxt = dlg.add("statictext", undefined, "Modular 72-grid precision layout, guide, perspective, snap & render styling suite for Adobe After Effects (CC 2018+).", { multiline: true });
+                descTxt.preferredSize = [330, 34];
+
+                var repoGrp = dlg.add("group");
+                repoGrp.orientation = "row";
+                repoGrp.alignChildren = ["left", "center"];
+                repoGrp.add("statictext", undefined, "Repository:");
+                var edRepo = repoGrp.add("edittext", undefined, meta.githubUrl || "https://github.com/MR-TRADER-co/swiss-layout-studio-pro", { readonly: true });
+                edRepo.alignment = ["fill", "center"];
+                edRepo.preferredSize = [245, 22];
+
+                var authGrp = dlg.add("group");
+                authGrp.orientation = "row";
+                authGrp.alignChildren = ["left", "center"];
+                authGrp.add("statictext", undefined, "Creator GitHub:");
+                var edAuth = authGrp.add("edittext", undefined, meta.websiteUrl || "https://github.com/MR-TRADER-co", { readonly: true });
+                edAuth.alignment = ["fill", "center"];
+                edAuth.preferredSize = [225, 22];
+
+                var btnClose = dlg.add("button", undefined, "Close", { name: "ok" });
+                btnClose.alignment = ["right", "bottom"];
+                dlg.center();
+                dlg.show();
+            }
+
+            var btnAbout = tb2Right.add("button", undefined, "?");
+            btnAbout.preferredSize = [24, 22];
+            btnAbout.helpTip = "About & Credits";
+            btnAbout.onClick = function() {
+                try {
+                    showAboutDialog();
+                } catch (eAbt) {
+                    if (Logger) Logger.error("UI", "About dialog failed", eAbt);
+                }
+            };
+
+            // -----------------------------------------------------------------
+            // 3 CLEAN TABS
+            // -----------------------------------------------------------------
+            var mainTabs = myPanel.add("tabbedpanel");
+            mainTabs.alignment = ["fill", "fill"];
+
+            function getActiveTabIndex() {
+                if (mainTabs && mainTabs.selection) {
+                    for (var i = 0; i < mainTabs.children.length; i++) {
+                        if (mainTabs.children[i] === mainTabs.selection) return i;
+                    }
+                }
+                return state.activeTab || 0;
+            }
+
+            function syncShowHideLabel() {
+                var t = getActiveTabIndex();
+                if (t === 1) {
+                    btnShowHide.helpTip = "Show/Hide AE Ruler Guides in active comp";
+                } else {
+                    btnShowHide.helpTip = "Show/Hide Swiss Shape Grids in active comp";
+                }
+            }
+
+            btnShowHide.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) {
+                        alert("Please select or open an active composition.");
+                        return;
+                    }
+                    var tIdx = getActiveTabIndex();
+                    if (tIdx === 1) {
+                        var gVis = AEAdapter.toggleGuidesVisibility(comp);
+                        if (Logger) Logger.aeEvent("GUIDES_VISIBILITY_TOGGLED", "visible=" + gVis);
+                    } else {
+                        var vis = AEAdapter.toggleAllGridsVisibility(comp);
+                        if (Logger) Logger.aeEvent("VISIBILITY_TOGGLED", "visible=" + vis);
+                    }
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Show/Hide failed", e);
+                }
+            };
+
+            // Helper to create a clipped scrollable grid container
+            function createGridBrowser(parentTab, gridsList, isGuidesTab) {
+                var mainGrp = parentTab.add("group");
+                mainGrp.orientation = "row";
+                mainGrp.alignChildren = ["fill", "fill"];
+                mainGrp.alignment = ["fill", "fill"];
+                mainGrp.spacing = 4;
+                mainGrp.margins = 0;
+
+                var viewport = mainGrp.add("group");
+                viewport.orientation = "column";
+                viewport.alignChildren = ["left", "top"];
+                viewport.alignment = ["fill", "fill"];
+                viewport.minimumSize = [120, 80];
+                viewport.preferredSize = [340, 240];
+                viewport.margins = 0;
+                viewport.spacing = 0;
+
+                var content = viewport.add("group");
+                content.orientation = "column";
+                content.alignChildren = ["left", "top"];
+                content.preferredSize = [160, 120];
+                content.margins = 0;
+                content.spacing = 0;
+
+                var vScroll = mainGrp.add("scrollbar");
+                vScroll.alignment = ["right", "fill"];
+                vScroll.preferredSize = [18, 100];
+                vScroll.minimumSize = [18, 40];
+                vScroll.minvalue = 0;
+                vScroll.maxvalue = 100;
+                vScroll.value = 0;
+                vScroll.stepdelta = 24;
+                vScroll.jumpdelta = 120;
+
+                function updateScrollPosition() {
+                    try {
+                        content.location = [0, -Math.round(vScroll.value)];
+                    } catch (e) {}
+                }
+
+                vScroll.onChanging = vScroll.onChange = updateScrollPosition;
+
+                var _dragState = {
+                    active: false,
+                    isPanning: false,
+                    button: -1,
+                    startScreenY: 0,
+                    startScrollVal: 0,
+                    pendingCard: null
+                };
+
+                function getEventScreenY(ev) {
+                    if (!ev) return 0;
+                    if (typeof ev.screenY === "number") return ev.screenY;
+                    if (typeof ev.clientY === "number") return ev.clientY;
+                    return 0;
+                }
+
+                function triggerCardAction(gridDef) {
+                    try {
+                        var comp = AEAdapter.getActiveComp();
+                        if (!comp) {
+                            if (Logger) Logger.warn("UI", "Click ignored: no active CompItem");
+                            alert("Please select or open an active composition.");
+                            return;
+                        }
+                        if (isGuidesTab) {
+                            AEAdapter.applyNativeGuides(comp, gridDef.id, buildStyleOpts());
+                        } else {
+                            AEAdapter.toggleGrid(comp, gridDef.id, buildStyleOpts());
+                            syncActiveGrids(comp);
+                        }
+                    } catch (err) {
+                        if (Logger) Logger.error("UI_CLICK", "Failed on grid " + gridDef.id, err);
+                        alert("Error: " + err.toString() + "\nCheck log: " + (Logger ? Logger.getLogPath() : ""));
+                    }
+                }
+
+                function startDrag(ev) {
+                    if (!ev) return;
+                    // Middle button (1) pans anywhere; Left button (0) on background/gaps pans without blocking thumbnail clicks
+                    if (ev.button !== 0 && ev.button !== 1) return;
+                    _dragState.active = true;
+                    _dragState.button = ev.button;
+                    _dragState.isPanning = true;
+                    _dragState.startScreenY = getEventScreenY(ev);
+                    _dragState.startScrollVal = vScroll.value;
+                    _dragState.pendingCard = null;
+                }
+
+                function moveDrag(ev) {
+                    if (!_dragState.active || !_dragState.isPanning || !vScroll.visible || vScroll.maxvalue <= 0) return;
+                    var dy = getEventScreenY(ev) - _dragState.startScreenY;
+                    var nextVal = MathHelper.clamp(_dragState.startScrollVal - dy, 0, vScroll.maxvalue);
+                    vScroll.value = nextVal;
+                    updateScrollPosition();
+                }
+
+                function endDrag() {
+                    if (!_dragState.active) return;
+                    _dragState.active = false;
+                    _dragState.isPanning = false;
+                    _dragState.pendingCard = null;
+                }
+
+                function handleCardMouseDown(ev, gridDef) {
+                    if (!ev) return;
+                    if (ev.button === 1) {
+                        if (ev.stopPropagation) { try { ev.stopPropagation(); } catch (eS1) {} }
+                        startDrag(ev);
+                        return;
+                    }
+                    if (ev.button === 0) {
+                        if (ev.stopPropagation) { try { ev.stopPropagation(); } catch (eS2) {} }
+                        triggerCardAction(gridDef);
+                    }
+                }
+
+                function focusScrollOnHover() {
+                    if (!vScroll.visible || vScroll.maxvalue <= 0) return;
+                    try {
+                        if (typeof edSearch !== "undefined" && edSearch && edSearch.active) return;
+                    } catch (eEd) {}
+                    try { vScroll.active = true; } catch (eAct) {}
+                }
+
+                var cards = [];
+                for (var i = 0; i < gridsList.length; i++) {
+                    (function(gridDef) {
+                        var cardGrp = content.add("group");
+                        cardGrp.orientation = "column";
+                        cardGrp.alignChildren = ["center", "top"];
+                        cardGrp.spacing = 2;
+                        cardGrp.margins = 0;
+
+                        var prev = cardGrp.add("customview", [0, 0, 90, 56]);
+                        var shortName = gridDef.displayName;
+                        if (shortName.length > 17) shortName = shortName.substring(0, 15) + "..";
+                        var lbl = cardGrp.add("statictext", undefined, shortName);
+                        lbl.alignment = "center";
+
+                        var card = {
+                            gridDef: gridDef,
+                            grp: cardGrp,
+                            preview: prev,
+                            label: lbl,
+                            wasActive: false,
+                            visibleInFilter: true
+                        };
+
+                        prev.onDraw = function() {
+                            var active = !isGuidesTab && !!activeGridIds[gridDef.id];
+                            drawThumbnail(
+                                this, gridDef, active,
+                                state.flipH, state.flipV, state.rotationDeg
+                            );
+                        };
+
+                        prev.addEventListener("mousedown", function(ev) { handleCardMouseDown(ev, gridDef); });
+                        prev.addEventListener("mousemove", moveDrag);
+                        prev.addEventListener("mouseup", endDrag);
+                        prev.addEventListener("mouseover", focusScrollOnHover);
+
+                        lbl.addEventListener("mousedown", function(ev) { handleCardMouseDown(ev, gridDef); });
+                        lbl.addEventListener("mousemove", moveDrag);
+                        lbl.addEventListener("mouseup", endDrag);
+                        lbl.addEventListener("mouseover", focusScrollOnHover);
+
+                        cardGrp.addEventListener("mousedown", function(ev) {
+                            if (ev && ev.target === cardGrp) startDrag(ev);
+                        });
+                        cardGrp.addEventListener("mousemove", moveDrag);
+                        cardGrp.addEventListener("mouseup", endDrag);
+                        cardGrp.addEventListener("mouseover", focusScrollOnHover);
+
+                        cards.push(card);
+                    })(gridsList[i]);
+                }
+
+                var _lastWheelMs = 0;
+                var _wheelLoggedOnce = false;
+
+                function handleWheel(ev) {
+                    if (!ev) return;
+                    var nowMs = new Date().getTime();
+                    if (nowMs - _lastWheelMs <= 5) return;
+                    _lastWheelMs = nowMs;
+                    if (ev.stopPropagation) {
+                        try { ev.stopPropagation(); } catch (eStop) {}
+                    }
+                    if (!vScroll.visible || vScroll.maxvalue <= 0) return;
+
+                    var delta = 0;
+                    if (typeof ev.detail === "number" && ev.detail !== 0) {
+                        delta = ev.detail;
+                    } else if (typeof ev.wheelDelta === "number" && ev.wheelDelta !== 0) {
+                        delta = ev.wheelDelta / 40;
+                    } else if (typeof ev.deltaY === "number" && ev.deltaY !== 0) {
+                        delta = -ev.deltaY / 40;
+                    }
+
+                    if (Logger && !_wheelLoggedOnce) {
+                        _wheelLoggedOnce = true;
+                        Logger.aeEvent("MOUSE_WHEEL", "tab=" + (isGuidesTab ? "Guides" : "Shapes") +
+                            " type=" + ev.type + " detail=" + ev.detail + " wheelDelta=" + ev.wheelDelta +
+                            " delta=" + delta + " max=" + vScroll.maxvalue);
+                    }
+                    if (delta === 0) return;
+
+                    var step = 28;
+                    var nextVal = MathHelper.clamp(vScroll.value - delta * step, 0, vScroll.maxvalue);
+                    vScroll.value = nextVal;
+                    updateScrollPosition();
+                }
+
+                function handleKeyScroll(ev) {
+                    if (!ev || !vScroll.visible || vScroll.maxvalue <= 0) return;
+                    var k = ev.keyName;
+                    var delta = 0;
+                    if (k === "Down") delta = 40;
+                    else if (k === "Up") delta = -40;
+                    else if (k === "PageDown") delta = Math.max(80, Math.round(viewport.size[1] * 0.75));
+                    else if (k === "PageUp") delta = -Math.max(80, Math.round(viewport.size[1] * 0.75));
+                    if (delta !== 0) {
+                        vScroll.value = MathHelper.clamp(vScroll.value + delta, 0, vScroll.maxvalue);
+                        updateScrollPosition();
+                    }
+                }
+
+                function attachWheelAndDrag(ctrl) {
+                    try { ctrl.addEventListener("mousewheel", handleWheel); } catch (eA) {}
+                    try { ctrl.addEventListener("wheel", handleWheel); } catch (eB) {}
+                }
+
+                for (var ci = 0; ci < cards.length; ci++) {
+                    attachWheelAndDrag(cards[ci].preview);
+                    attachWheelAndDrag(cards[ci].label);
+                    attachWheelAndDrag(cards[ci].grp);
+                }
+                attachWheelAndDrag(content);
+                attachWheelAndDrag(viewport);
+                attachWheelAndDrag(mainGrp);
+                attachWheelAndDrag(parentTab);
+
+                try { content.addEventListener("mousedown", function(ev) { if (ev && ev.target === content) startDrag(ev); }); } catch (eD1) {}
+                try { content.addEventListener("mousemove", moveDrag); } catch (eD2) {}
+                try { content.addEventListener("mouseup", endDrag); } catch (eD3) {}
+                try { viewport.addEventListener("mousedown", function(ev) { if (ev && ev.target === viewport) startDrag(ev); }); } catch (eD4) {}
+                try { viewport.addEventListener("mousemove", moveDrag); } catch (eD5) {}
+                try { viewport.addEventListener("mouseup", endDrag); } catch (eD6) {}
+                try { viewport.addEventListener("mouseover", focusScrollOnHover); } catch (eD7) {}
+                try { vScroll.addEventListener("keydown", handleKeyScroll); } catch (eK1) {}
+                try { viewport.addEventListener("keydown", handleKeyScroll); } catch (eK2) {}
+
+                return {
+                    mainGrp: mainGrp,
+                    viewport: viewport,
+                    content: content,
+                    vScroll: vScroll,
+                    cards: cards,
+                    isGuidesTab: isGuidesTab,
+                    handleWheel: handleWheel,
+                    handleKeyScroll: handleKeyScroll,
+                    moveDrag: moveDrag,
+                    endDrag: endDrag
+                };
+            }
+
+            // Adaptive column count & bounded viewport height without re-triggering layout(true)
+            function layoutGridBrowser(browser, categoryFilter, searchText, fallbackTopPx) {
+                if (!browser || !myPanel || !myPanel.size) return;
+                var winW = myPanel.size[0];
+                var winH = myPanel.size[1];
+                if (!winW || !winH || winW < 100 || winH < 120) return;
+
+                var scrollBarW = 18;
+                var gap = 4;
+                var availGroupW = Math.max(120, winW - 44);
+                var viewportW = Math.max(100, availGroupW - scrollBarW - gap);
+
+                var topY = 0;
+                try {
+                    if (mainTabs && mainTabs.location) topY += mainTabs.location[1];
+                } catch (e1) {}
+                if (topY <= 0) topY = isNarrowMode ? 116 : 66;
+
+                var inTabY = 0;
+                try {
+                    if (browser.mainGrp && browser.mainGrp.location) inTabY = browser.mainGrp.location[1];
+                } catch (e2) {}
+                if (inTabY <= 0) inTabY = fallbackTopPx || 58;
+
+                var tabHeaderH = 30;
+                var bottomPad = 18;
+                var viewportH = Math.max(80, winH - topY - tabHeaderH - inTabY - bottomPad);
+
+                browser.mainGrp.size = [availGroupW, viewportH];
+                browser.viewport.location = [0, 0];
+                browser.viewport.size = [viewportW, viewportH];
+                browser.vScroll.location = [viewportW + gap, 0];
+                browser.vScroll.size = [scrollBarW, viewportH];
+
+                // Adaptive column count so thumbnails stay crisp and readable at any panel width
+                var colCount = 4;
+                if (viewportW < 145) colCount = 1;
+                else if (viewportW < 230) colCount = 2;
+                else if (viewportW < 330) colCount = 3;
+
+                var hSpacing = 8;
+                var vSpacing = 8;
+                var usableW = viewportW - 4;
+                var colW = Math.floor((usableW - hSpacing * (colCount - 1)) / colCount);
+                if (colW < 52) colW = 52;
+                if (colW > 160) colW = 160;
+                var thumbH = Math.round(colW / 1.6);
+                var labelH = 16;
+                var cardH = thumbH + labelH + 2;
+                var rowH = cardH + vSpacing;
+
+                var searchTrim = StringHelper.trim(searchText || "");
+                var visibleIndex = 0;
+                for (var i = 0; i < browser.cards.length; i++) {
+                    var card = browser.cards[i];
+                    var gd = card.gridDef;
+                    var matchCat = (categoryFilter === "All" || gd.category === categoryFilter);
+                    var matchSearch = (!searchTrim ||
+                        StringHelper.contains(gd.displayName, searchTrim) ||
+                        StringHelper.contains(gd.id, searchTrim) ||
+                        StringHelper.contains(gd.category, searchTrim));
+
+                    if (matchCat && matchSearch) {
+                        var col = visibleIndex % colCount;
+                        var row = Math.floor(visibleIndex / colCount);
+                        var cx = col * (colW + hSpacing);
+                        var cy = row * rowH;
+
+                        card.visibleInFilter = true;
+                        card.grp.visible = true;
+                        card.grp.bounds = [cx, cy, cx + colW, cy + cardH];
+                        card.preview.bounds = [0, 0, colW, thumbH];
+                        card.label.bounds = [0, thumbH + 2, colW, thumbH + 2 + labelH];
+                        visibleIndex++;
+                    } else {
+                        card.visibleInFilter = false;
+                        card.grp.visible = false;
+                    }
+                }
+
+                var numRows = Math.ceil(visibleIndex / colCount);
+                var rawContentH = numRows * rowH + 6;
+                var maxScroll = Math.max(0, rawContentH - viewportH);
+
+                browser.vScroll.minvalue = 0;
+                browser.vScroll.maxvalue = maxScroll;
+                browser.vScroll.stepdelta = 24;
+                browser.vScroll.jumpdelta = Math.max(48, Math.round(viewportH * 0.75));
+                if (browser.vScroll.value > maxScroll) {
+                    browser.vScroll.value = maxScroll;
+                }
+                browser.vScroll.enabled = (maxScroll > 0);
+                browser.vScroll.visible = (maxScroll > 0);
+
+                var clampedScroll = Math.round(browser.vScroll.value);
+                browser.content.bounds = [0, -clampedScroll, viewportW, Math.max(viewportH, rawContentH)];
+
+                if (Logger) {
+                    var logKey = visibleIndex + ":" + colCount + ":" + viewportH + ":" + maxScroll;
+                    if (browser.__lastScrollLog !== logKey) {
+                        browser.__lastScrollLog = logKey;
+                        Logger.info("UI_SCROLL", (browser.isGuidesTab ? "Guides" : "Shapes") +
+                            " cols=" + colCount + " cards=" + visibleIndex +
+                            " vp=" + viewportW + "x" + viewportH +
+                            " contentH=" + rawContentH + " maxScroll=" + maxScroll +
+                            " scrollVis=" + browser.vScroll.visible);
+                    }
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // TAB 1: SHAPE GRIDS
+            // -----------------------------------------------------------------
+            var tabShape = mainTabs.add("tab", undefined, "Shape Grids");
+            tabShape.orientation = "column";
+            tabShape.alignChildren = ["fill", "top"];
+            tabShape.spacing = 6;
+            tabShape.margins = 8;
+
+            var shapeFilterRow = registerWrapGroup(tabShape.add("group"), 6, 4);
+
+            var sfLeft = shapeFilterRow.add("group");
+            sfLeft.orientation = "row";
+            sfLeft.alignChildren = ["left", "center"];
+            sfLeft.spacing = 4;
+            sfLeft.add("statictext", undefined, "Cat:");
+            var ddShapeCat = sfLeft.add("dropdownlist", undefined, Config.CATEGORIES);
+            ddShapeCat.preferredSize = [135, 22];
+            ddShapeCat.selection = 0;
+            for (var c1 = 0; c1 < Config.CATEGORIES.length; c1++) {
+                if (Config.CATEGORIES[c1] === state.category) { ddShapeCat.selection = c1; break; }
+            }
+
+            var sfRight = shapeFilterRow.add("group");
+            sfRight.orientation = "row";
+            sfRight.alignChildren = ["left", "center"];
+            sfRight.spacing = 4;
+            sfRight.add("statictext", undefined, "Find:");
+            var edSearch = sfRight.add("edittext", undefined, "");
+            edSearch.preferredSize = [110, 22];
+
+            var shapeOptRow = registerWrapGroup(tabShape.add("group"), 6, 4);
+
+            var soLeft = shapeOptRow.add("group");
+            soLeft.orientation = "row";
+            soLeft.alignChildren = ["left", "center"];
+            soLeft.spacing = 5;
+
+            soLeft.add("statictext", undefined, "Scope:");
+            var ddScope = soLeft.add("dropdownlist", undefined, ["Full Comp", "Selected Layer"]);
+            ddScope.preferredSize = [100, 22];
+            ddScope.selection = (state.scope === "layer") ? 1 : 0;
+            ddScope.onChange = function() {
+                state.scope = (this.selection && this.selection.index === 1) ? "layer" : "comp";
+                if (Logger) Logger.aeEvent("SCOPE_CHANGE", state.scope);
+                saveState();
+            };
+
+            var chkMatte = soLeft.add("checkbox", undefined, "Matte");
+            chkMatte.value = !!state.letterboxMatte;
+            chkMatte.helpTip = "Add 75% black letterbox matte on Cinema & Social safe frames";
+            chkMatte.onClick = function() {
+                state.letterboxMatte = !!this.value;
+                if (Logger) Logger.aeEvent("MATTE_TOGGLE", String(state.letterboxMatte));
+                saveState();
+            };
+
+            var soRight = shapeOptRow.add("group");
+            soRight.orientation = "row";
+            soRight.alignChildren = ["left", "center"];
+            soRight.spacing = 5;
+
+            var chkResp = soRight.add("checkbox", undefined, "Resp");
+            chkResp.value = !!state.responsiveMode;
+            chkResp.helpTip = "Attach AE expressions & Effect sliders on supported grids";
+            chkResp.onClick = function() {
+                state.responsiveMode = !!this.value;
+                if (Logger) Logger.aeEvent("RESPONSIVE_TOGGLE", String(state.responsiveMode));
+                saveState();
+            };
+
+            var chkShy = soRight.add("checkbox", undefined, "Shy");
+            chkShy.value = !!state.shyGrids;
+            chkShy.helpTip = "Mark generated grids as Shy layers";
+            chkShy.onClick = function() {
+                state.shyGrids = !!this.value;
+                if (Logger) Logger.aeEvent("SHY_TOGGLE", String(state.shyGrids));
+                saveState();
+                var comp = AEAdapter.getActiveComp();
+                if (comp) AEAdapter.setAllGridsShy(comp, state.shyGrids);
+            };
+
+            var btnClearGrids = soRight.add("button", undefined, "Clear Grids");
+            btnClearGrids.preferredSize = [76, 22];
+            btnClearGrids.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) {
+                        alert("Please select or open an active composition.");
+                        return;
+                    }
+                    var removed = AEAdapter.clearAllGrids(comp);
+                    if (Logger) Logger.aeEvent("CLEAR_GRIDS", "removed=" + removed);
+                    syncActiveGrids(comp);
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Clear Grids failed", e);
+                }
+            };
+
+            var shapeBrowser = createGridBrowser(tabShape, GridRegistry.getAll(), false);
+
+            ddShapeCat.onChange = function() {
+                state.category = this.selection ? this.selection.text : "All";
+                if (Logger) Logger.aeEvent("SHAPE_CAT", state.category);
+                saveState();
+                layoutGridBrowser(shapeBrowser, state.category, edSearch.text, 62);
+                redrawBrowserVisible(shapeBrowser);
+            };
+            edSearch.onChanging = function() {
+                layoutGridBrowser(shapeBrowser, state.category, this.text, 62);
+                redrawBrowserVisible(shapeBrowser);
+            };
+
+            // -----------------------------------------------------------------
+            // TAB 2: AE RULER GUIDES (Only supportsGuides === true + Guide Show/Hide)
+            // -----------------------------------------------------------------
+            var tabGuides = mainTabs.add("tab", undefined, "AE Ruler Guides");
+            tabGuides.orientation = "column";
+            tabGuides.alignChildren = ["fill", "top"];
+            tabGuides.spacing = 6;
+            tabGuides.margins = 8;
+
+            var guideGrids = GridRegistry.filter({ onlyGuides: true });
+            var guideCategories = ["All"];
+            for (var gi = 0; gi < guideGrids.length; gi++) {
+                if (Utils.ArrayHelper.indexOf(guideCategories, guideGrids[gi].category) === -1) {
+                    guideCategories.push(guideGrids[gi].category);
+                }
+            }
+
+            var guideTopRow = registerWrapGroup(tabGuides.add("group"), 6, 4);
+
+            var gtLeft = guideTopRow.add("group");
+            gtLeft.orientation = "row";
+            gtLeft.alignChildren = ["left", "center"];
+            gtLeft.spacing = 4;
+            gtLeft.add("statictext", undefined, "Cat:");
+            var ddGuideCat = gtLeft.add("dropdownlist", undefined, guideCategories);
+            ddGuideCat.preferredSize = [135, 22];
+            ddGuideCat.selection = 0;
+            for (var gc = 0; gc < guideCategories.length; gc++) {
+                if (guideCategories[gc] === state.guideCategory) { ddGuideCat.selection = gc; break; }
+            }
+
+            var gtRight = guideTopRow.add("group");
+            gtRight.orientation = "row";
+            gtRight.alignChildren = ["left", "center"];
+            gtRight.spacing = 5;
+
+            var btnGuideShowHide = gtRight.add("button", undefined, "Show/Hide");
+            btnGuideShowHide.preferredSize = [74, 22];
+            btnGuideShowHide.helpTip = "Show/Hide AE Ruler Guides in active comp";
+            btnGuideShowHide.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) {
+                        alert("Please select or open an active composition.");
+                        return;
+                    }
+                    var gVis = AEAdapter.toggleGuidesVisibility(comp);
+                    if (Logger) Logger.aeEvent("GUIDES_VISIBILITY_TOGGLED", "visible=" + gVis);
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Guides Show/Hide failed", e);
+                }
+            };
+
+            var btnClearGuides = gtRight.add("button", undefined, "Clear Guides");
+            btnClearGuides.preferredSize = [90, 22];
+            btnClearGuides.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) {
+                        alert("Please select or open an active composition.");
+                        return;
+                    }
+                    AEAdapter.runUndoable("Clear All Guides", function() {
+                        AEAdapter.clearAllGuides(comp);
+                    });
+                    if (Logger) Logger.aeEvent("CLEAR_GUIDES", "ok");
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Clear All Guides failed", e);
+                }
+            };
+
+            var guideBrowser = createGridBrowser(tabGuides, guideGrids, true);
+
+            ddGuideCat.onChange = function() {
+                state.guideCategory = this.selection ? this.selection.text : "All";
+                if (Logger) Logger.aeEvent("GUIDE_CAT", state.guideCategory);
+                saveState();
+                layoutGridBrowser(guideBrowser, state.guideCategory, "", 36);
+                redrawBrowserVisible(guideBrowser);
+            };
+
+            // -----------------------------------------------------------------
+            // TAB 3: CUSTOM & SNAP
+            // -----------------------------------------------------------------
+            var tabCustom = mainTabs.add("tab", undefined, "Custom & Snap");
+            tabCustom.orientation = "column";
+            tabCustom.alignChildren = ["fill", "top"];
+            tabCustom.spacing = 8;
+            tabCustom.margins = 8;
+
+            // Group 1: Custom Grid Builder
+            var pnlBuilder = tabCustom.add("panel", undefined, "Custom Grid Builder");
+            pnlBuilder.orientation = "column";
+            pnlBuilder.alignChildren = ["fill", "top"];
+            pnlBuilder.spacing = 6;
+            pnlBuilder.margins = [10, 14, 10, 10];
+
+            var rowCR = registerWrapGroup(pnlBuilder.add("group"), 8, 4);
+            var crColsGrp = rowCR.add("group"); crColsGrp.orientation = "row"; crColsGrp.spacing = 4;
+            crColsGrp.add("statictext", undefined, "Cols (1-24):");
+            var edCols = crColsGrp.add("edittext", undefined, String(state.customGrid.cols));
+            edCols.characters = 3;
+
+            var crRowsGrp = rowCR.add("group"); crRowsGrp.orientation = "row"; crRowsGrp.spacing = 4;
+            crRowsGrp.add("statictext", undefined, "Rows (1-24):");
+            var edRows = crRowsGrp.add("edittext", undefined, String(state.customGrid.rows));
+            edRows.characters = 3;
+
+            var rowMG = registerWrapGroup(pnlBuilder.add("group"), 8, 4);
+            var mgLeft = rowMG.add("group"); mgLeft.orientation = "row"; mgLeft.spacing = 4;
+            mgLeft.add("statictext", undefined, "Margin%:");
+            var edMargin = mgLeft.add("edittext", undefined, String(state.customGrid.marginPct));
+            edMargin.characters = 4;
+
+            var mgRight = rowMG.add("group"); mgRight.orientation = "row"; mgRight.spacing = 4;
+            mgRight.add("statictext", undefined, "Gutter%:");
+            var edGutter = mgRight.add("edittext", undefined, String(state.customGrid.gutterPct));
+            edGutter.characters = 4;
+
+            var rowStyle = pnlBuilder.add("group");
+            rowStyle.orientation = "row";
+            rowStyle.spacing = 8;
+            rowStyle.add("statictext", undefined, "Style:");
+            var ddCustomStyle = rowStyle.add("dropdownlist", undefined, ["Lines", "Dots", "Crosshairs"]);
+            ddCustomStyle.selection = (state.customGrid.style === "dots") ? 1 : ((state.customGrid.style === "crosshairs") ? 2 : 0);
+
+            var rowBuilderBtns = registerWrapGroup(pnlBuilder.add("group"), 8, 4);
+            var btnBuildShape = rowBuilderBtns.add("button", undefined, "Create Shape Grid");
+            var btnBuildGuides = rowBuilderBtns.add("button", undefined, "Apply Ruler Guides");
+
+            function readCustomBuilderParams() {
+                var styleIdx = ddCustomStyle.selection ? ddCustomStyle.selection.index : 0;
+                var styleStr = (styleIdx === 1) ? "dots" : ((styleIdx === 2) ? "crosshairs" : "lines");
+                var p = PresetManager.sanitizeParams({
+                    cols: Number(edCols.text),
+                    rows: Number(edRows.text),
+                    marginPct: Number(edMargin.text),
+                    gutterPct: Number(edGutter.text),
+                    style: styleStr
+                });
+                edCols.text = String(p.cols);
+                edRows.text = String(p.rows);
+                edMargin.text = String(p.marginPct);
+                edGutter.text = String(p.gutterPct);
+                state.customGrid = p;
+                saveState();
+                return p;
+            }
+
+            function writeCustomBuilderParams(p) {
+                var clean = PresetManager.sanitizeParams(p);
+                edCols.text = String(clean.cols);
+                edRows.text = String(clean.rows);
+                edMargin.text = String(clean.marginPct);
+                edGutter.text = String(clean.gutterPct);
+                ddCustomStyle.selection = (clean.style === "dots") ? 1 : ((clean.style === "crosshairs") ? 2 : 0);
+                state.customGrid = clean;
+                saveState();
+            }
+
+            btnBuildShape.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) { alert("Please select or open an active composition."); return; }
+                    var p = readCustomBuilderParams();
+                    if (Logger) Logger.aeEvent("CUSTOM_SHAPE", p.cols + "x" + p.rows + " " + p.style);
+                    PresetManager.applyCustomGrid(comp, p, buildStyleOpts(), false);
+                    syncActiveGrids(comp);
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Custom Shape Grid failed", e);
+                }
+            };
+            btnBuildGuides.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) { alert("Please select or open an active composition."); return; }
+                    var p = readCustomBuilderParams();
+                    if (Logger) Logger.aeEvent("CUSTOM_GUIDES", p.cols + "x" + p.rows);
+                    PresetManager.applyCustomGrid(comp, p, buildStyleOpts(), true);
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Custom Guides failed", e);
+                }
+            };
+
+            // Group 2: JSON Presets
+            var pnlPresets = tabCustom.add("panel", undefined, "Saved Presets (JSON)");
+            pnlPresets.orientation = "column";
+            pnlPresets.alignChildren = ["fill", "top"];
+            pnlPresets.spacing = 6;
+            pnlPresets.margins = [10, 14, 10, 10];
+
+            var rowPresetSel = registerWrapGroup(pnlPresets.add("group"), 6, 4);
+            var psLeft = rowPresetSel.add("group"); psLeft.orientation = "row"; psLeft.spacing = 4;
+            psLeft.add("statictext", undefined, "Preset:");
+            var ddPresets = psLeft.add("dropdownlist", undefined, []);
+            ddPresets.preferredSize = [120, 22];
+
+            var edPresetName = rowPresetSel.add("edittext", undefined, "MyGrid_4x3");
+            edPresetName.characters = 12;
+
+            var rowPresetBtns1 = pnlPresets.add("group");
+            rowPresetBtns1.orientation = "row";
+            rowPresetBtns1.spacing = 6;
+            var btnPresetSave = rowPresetBtns1.add("button", undefined, "Save");
+            var btnPresetApply = rowPresetBtns1.add("button", undefined, "Apply");
+            var btnPresetDel = rowPresetBtns1.add("button", undefined, "Delete");
+
+            var rowPresetBtns2 = pnlPresets.add("group");
+            rowPresetBtns2.orientation = "row";
+            rowPresetBtns2.spacing = 6;
+            var btnPresetImport = rowPresetBtns2.add("button", undefined, "Import .json");
+            var btnPresetExport = rowPresetBtns2.add("button", undefined, "Export .json");
+
+            function refreshPresetDropdown(selectName) {
+                ddPresets.removeAll();
+                var list = state.userPresets || [];
+                var selIdx = 0;
+                for (var i = 0; i < list.length; i++) {
+                    ddPresets.add("item", list[i].name);
+                    if (selectName && list[i].name === selectName) selIdx = i;
+                }
+                if (list.length > 0) ddPresets.selection = selIdx;
+            }
+            refreshPresetDropdown();
+
+            ddPresets.onChange = function() {
+                if (!this.selection) return;
+                var idx = this.selection.index;
+                var item = state.userPresets[idx];
+                if (item) {
+                    edPresetName.text = item.name;
+                    writeCustomBuilderParams(item.params);
+                }
+            };
+
+            btnPresetSave.onClick = function() {
+                var name = StringHelper.trim(edPresetName.text);
+                if (!name) { alert("Enter a preset name."); return; }
+                var params = readCustomBuilderParams();
+                PresetManager.savePreset(name, params, state);
+                refreshPresetDropdown(name);
+                if (Logger) Logger.aeEvent("PRESET_SAVE", name);
+            };
+            btnPresetApply.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) { alert("Please select or open an active composition."); return; }
+                    if (ddPresets.selection) {
+                        var item = state.userPresets[ddPresets.selection.index];
+                        if (item) {
+                            writeCustomBuilderParams(item.params);
+                            PresetManager.applyCustomGrid(comp, item.params, buildStyleOpts(), false);
+                            syncActiveGrids(comp);
+                            return;
+                        }
+                    }
+                    PresetManager.applyCustomGrid(comp, readCustomBuilderParams(), buildStyleOpts(), false);
+                    syncActiveGrids(comp);
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "Preset Apply failed", e);
+                }
+            };
+            btnPresetDel.onClick = function() {
+                if (!ddPresets.selection) return;
+                var name = ddPresets.selection.text;
+                PresetManager.deletePreset(name, state);
+                refreshPresetDropdown();
+                if (Logger) Logger.aeEvent("PRESET_DELETE", name);
+            };
+            btnPresetImport.onClick = function() {
+                var count = PresetManager.importPresetsFromFile(state);
+                if (count > 0) refreshPresetDropdown();
+                if (Logger) Logger.aeEvent("PRESET_IMPORT", "count=" + count);
+            };
+            btnPresetExport.onClick = function() {
+                var ok = PresetManager.exportPresetsToFile(state);
+                if (Logger) Logger.aeEvent("PRESET_EXPORT", "ok=" + ok);
+            };
+
+            // Group 3: Snap & Fit Selected Layer
+            var pnlSnap = tabCustom.add("panel", undefined, "Snap & Fit Selected Layer");
+            pnlSnap.orientation = "column";
+            pnlSnap.alignChildren = ["fill", "top"];
+            pnlSnap.spacing = 6;
+            pnlSnap.margins = [10, 14, 10, 10];
+
+            var rowSnapBtns = registerWrapGroup(pnlSnap.add("group"), 8, 4);
+            var btnSnapPos = rowSnapBtns.add("button", undefined, "Snap Position to Grid");
+            var btnFitCell = rowSnapBtns.add("button", undefined, "Fit & Center to Cell");
+
+            pnlSnap.add("statictext", undefined, "Uses active Swiss Grid cells/safe zones.");
+
+            btnSnapPos.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) { alert("Please select or open an active composition."); return; }
+                    SnapEngine.snapSelectedPosition(comp);
+                    if (Logger) Logger.aeEvent("SNAP_POSITION", "ok");
+                } catch (e) {
+                    if (Logger) Logger.error("SNAP", "snapSelectedPosition failed", e);
+                }
+            };
+            btnFitCell.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) { alert("Please select or open an active composition."); return; }
+                    SnapEngine.fitSelectedToCell(comp);
+                    if (Logger) Logger.aeEvent("FIT_TO_CELL", "ok");
+                } catch (e) {
+                    if (Logger) Logger.error("SNAP", "fitSelectedToCell failed", e);
+                }
+            };
+
+            // -----------------------------------------------------------------
+            // TAB 4: STYLE & RENDER (Isolated Advanced Styling & Asset Controls)
+            // -----------------------------------------------------------------
+            var tabStyle = mainTabs.add("tab", undefined, "Style & Render");
+            tabStyle.orientation = "column";
+            tabStyle.alignChildren = ["fill", "top"];
+            tabStyle.spacing = 6;
+            tabStyle.margins = 8;
+
+            // Subgroup 1: Line Hierarchy & Style
+            var pnlHierarchy = tabStyle.add("panel", undefined, "Line Hierarchy & Style");
+            pnlHierarchy.orientation = "column";
+            pnlHierarchy.alignChildren = ["fill", "top"];
+            pnlHierarchy.spacing = 5;
+            pnlHierarchy.margins = [10, 14, 10, 8];
+
+            var rowLS = registerWrapGroup(pnlHierarchy.add("group"), 6, 4);
+            rowLS.add("statictext", undefined, "Line Style:");
+            ddLineStyle = rowLS.add("dropdownlist", undefined, Config.LINE_STYLES);
+            ddLineStyle.preferredSize = [140, 22];
+            ddLineStyle.selection = 0;
+            for (var lsi = 0; lsi < Config.LINE_STYLES.length; lsi++) {
+                if (Config.LINE_STYLES[lsi] === state.lineStyle) { ddLineStyle.selection = lsi; break; }
+            }
+
+            var rowMM = registerWrapGroup(pnlHierarchy.add("group"), 6, 4);
+            var chkMajorMinor = rowMM.add("checkbox", undefined, "Major/Minor");
+            chkMajorMinor.value = !!state.majorMinor;
+
+            var mmInputs = rowMM.add("group");
+            mmInputs.orientation = "row";
+            mmInputs.spacing = 4;
+            mmInputs.add("statictext", undefined, "W%:");
+            var edMinorScale = mmInputs.add("edittext", undefined, String(state.minorScalePct));
+            edMinorScale.characters = 3;
+            mmInputs.add("statictext", undefined, "Op%:");
+            var edMinorOp = mmInputs.add("edittext", undefined, String(state.minorOpacityPct));
+            edMinorOp.characters = 3;
+            var chkMinorDash = mmInputs.add("checkbox", undefined, "Dash");
+            chkMinorDash.value = !!state.minorDashed;
+
+            function syncMinorEnabled() {
+                var en = !!chkMajorMinor.value;
+                edMinorScale.enabled = en;
+                edMinorOp.enabled = en;
+                chkMinorDash.enabled = en;
+            }
+            syncMinorEnabled();
+
+            ddLineStyle.onChange = function() {
+                state.lineStyle = this.selection ? this.selection.text : "Solid";
+                state.dashed = (state.lineStyle === "Dashed");
+                chkDashed.value = state.dashed;
+                if (Logger) Logger.aeEvent("LINE_STYLE", state.lineStyle);
+                saveState();
+                applyLiveStyleToComp();
+            };
+            chkMajorMinor.onClick = function() {
+                state.majorMinor = !!this.value;
+                syncMinorEnabled();
+                if (Logger) Logger.aeEvent("MAJOR_MINOR", String(state.majorMinor));
+                saveState();
+                applyLiveStyleToComp();
+            };
+            edMinorScale.onChange = function() {
+                state.minorScalePct = MathHelper.clamp(Math.round(Number(this.text) || 50), 10, 100);
+                this.text = String(state.minorScalePct);
+                saveState();
+                applyLiveStyleToComp();
+            };
+            edMinorOp.onChange = function() {
+                state.minorOpacityPct = MathHelper.clamp(Math.round(Number(this.text) || 45), 10, 100);
+                this.text = String(state.minorOpacityPct);
+                saveState();
+                applyLiveStyleToComp();
+            };
+            chkMinorDash.onClick = function() {
+                state.minorDashed = !!this.value;
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            // Subgroup 2: Fill & Contrast
+            var pnlFillContrast = tabStyle.add("panel", undefined, "Fill & Contrast");
+            pnlFillContrast.orientation = "column";
+            pnlFillContrast.alignChildren = ["fill", "top"];
+            pnlFillContrast.spacing = 5;
+            pnlFillContrast.margins = [10, 14, 10, 8];
+
+            var rowBlend = registerWrapGroup(pnlFillContrast.add("group"), 6, 4);
+            rowBlend.add("statictext", undefined, "Blend Mode:");
+            var ddBlendMode = rowBlend.add("dropdownlist", undefined, Config.BLEND_MODES);
+            ddBlendMode.preferredSize = [130, 22];
+            ddBlendMode.selection = 0;
+            for (var bmi = 0; bmi < Config.BLEND_MODES.length; bmi++) {
+                if (Config.BLEND_MODES[bmi] === state.blendMode) { ddBlendMode.selection = bmi; break; }
+            }
+            ddBlendMode.onChange = function() {
+                state.blendMode = this.selection ? this.selection.text : "Normal";
+                if (Logger) Logger.aeEvent("BLEND_MODE", state.blendMode);
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            var rowTint = registerWrapGroup(pnlFillContrast.add("group"), 6, 4);
+            var chkTint = rowTint.add("checkbox", undefined, "Figma Tint Fill");
+            chkTint.value = !!state.tintEnabled;
+            var tintInputs = rowTint.add("group");
+            tintInputs.orientation = "row";
+            tintInputs.spacing = 4;
+            tintInputs.add("statictext", undefined, "Opacity %:");
+            var edTintOp = tintInputs.add("edittext", undefined, String(state.tintOpacityPct));
+            edTintOp.characters = 3;
+            edTintOp.enabled = !!state.tintEnabled;
+
+            chkTint.onClick = function() {
+                state.tintEnabled = !!this.value;
+                edTintOp.enabled = state.tintEnabled;
+                if (Logger) Logger.aeEvent("TINT_FILL", String(state.tintEnabled));
+                saveState();
+                applyLiveStyleToComp();
+            };
+            edTintOp.onChange = function() {
+                state.tintOpacityPct = MathHelper.clamp(Math.round(Number(this.text) || 10), 5, 40);
+                this.text = String(state.tintOpacityPct);
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            // Subgroup 3: Geometry Modifiers
+            var pnlGeoMod = tabStyle.add("panel", undefined, "Geometry Modifiers");
+            pnlGeoMod.orientation = "column";
+            pnlGeoMod.alignChildren = ["fill", "top"];
+            pnlGeoMod.spacing = 5;
+            pnlGeoMod.margins = [10, 14, 10, 8];
+
+            var rowGeoMod = registerWrapGroup(pnlGeoMod.add("group"), 8, 4);
+            var gmRadGrp = rowGeoMod.add("group"); gmRadGrp.orientation = "row"; gmRadGrp.spacing = 4;
+            gmRadGrp.add("statictext", undefined, "Corner Radius:");
+            var edCornerRad = gmRadGrp.add("edittext", undefined, String(state.cornerRadius));
+            edCornerRad.characters = 4;
+
+            var gmSkewGrp = rowGeoMod.add("group"); gmSkewGrp.orientation = "row"; gmSkewGrp.spacing = 4;
+            gmSkewGrp.add("statictext", undefined, "Skew (\u00B0):");
+            var edSkew = gmSkewGrp.add("edittext", undefined, String(state.globalSkew));
+            edSkew.characters = 4;
+
+            edCornerRad.onChange = function() {
+                state.cornerRadius = MathHelper.clamp(Math.round(Number(this.text) || 0), 0, 100);
+                this.text = String(state.cornerRadius);
+                if (Logger) Logger.aeEvent("CORNER_RADIUS", String(state.cornerRadius));
+                saveState();
+                applyLiveStyleToComp();
+            };
+            edSkew.onChange = function() {
+                state.globalSkew = MathHelper.clamp(Math.round(Number(this.text) || 0), -35, 35);
+                this.text = String(state.globalSkew);
+                if (Logger) Logger.aeEvent("GLOBAL_SKEW", String(state.globalSkew));
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            // Subgroup 4: Renderable Asset & Motion
+            var pnlRender = tabStyle.add("panel", undefined, "Renderable Asset & Motion");
+            pnlRender.orientation = "column";
+            pnlRender.alignChildren = ["fill", "top"];
+            pnlRender.spacing = 5;
+            pnlRender.margins = [10, 14, 10, 8];
+
+            var chkRenderable = pnlRender.add("checkbox", undefined, "Renderable Mode (Uncheck Guide Layer)");
+            chkRenderable.value = !!state.renderableMode;
+            chkRenderable.onClick = function() {
+                state.renderableMode = !!this.value;
+                if (Logger) Logger.aeEvent("RENDERABLE_MODE", String(state.renderableMode));
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            var chkLabels = pnlRender.add("checkbox", undefined, "Overlay Labels (Cols / Aspect / Coords)");
+            chkLabels.value = !!state.overlayLabels;
+            chkLabels.onClick = function() {
+                state.overlayLabels = !!this.value;
+                if (Logger) Logger.aeEvent("OVERLAY_LABELS", String(state.overlayLabels));
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            var rowTrim = registerWrapGroup(pnlRender.add("group"), 6, 4);
+            var btnTrimIn = rowTrim.add("button", undefined, "Add Trim Paths In");
+            var trimOptGrp = rowTrim.add("group"); trimOptGrp.orientation = "row"; trimOptGrp.spacing = 4;
+            trimOptGrp.add("statictext", undefined, "Dur(s):");
+            var edTrimDur = trimOptGrp.add("edittext", undefined, String(state.trimDuration));
+            edTrimDur.characters = 3;
+            var chkTrimSeq = trimOptGrp.add("checkbox", undefined, "Sequential");
+            chkTrimSeq.value = !!state.trimSequential;
+
+            edTrimDur.onChange = function() {
+                state.trimDuration = MathHelper.clamp(Number(this.text) || 1.0, 0.1, 10.0);
+                this.text = String(state.trimDuration);
+                saveState();
+            };
+            chkTrimSeq.onClick = function() {
+                state.trimSequential = !!this.value;
+                saveState();
+            };
+            btnTrimIn.onClick = function() {
+                try {
+                    var comp = AEAdapter.getActiveComp();
+                    if (!comp) { alert("Please select or open an active composition."); return; }
+                    if (RenderStyling) {
+                        RenderStyling.addTrimPathsAnimation(comp, state.trimDuration, state.trimSequential);
+                    }
+                } catch (e) {
+                    if (Logger) Logger.error("RenderStyling", "Add Trim Paths failed", e);
+                }
+            };
+
+            var btnResetStyles = pnlRender.add("button", undefined, "Reset Styles to Lightweight Defaults");
+            btnResetStyles.onClick = function() {
+                state.lineStyle = "Solid";
+                state.dashed = false;
+                state.majorMinor = false;
+                state.minorScalePct = 50;
+                state.minorOpacityPct = 45;
+                state.minorDashed = false;
+                state.blendMode = "Normal";
+                state.tintEnabled = false;
+                state.tintOpacityPct = 10;
+                state.cornerRadius = 0;
+                state.globalSkew = 0;
+                state.renderableMode = false;
+                state.overlayLabels = false;
+                state.trimDuration = 1.0;
+                state.trimSequential = false;
+
+                chkDashed.value = false;
+                ddLineStyle.selection = 0;
+                chkMajorMinor.value = false;
+                edMinorScale.text = "50";
+                edMinorOp.text = "45";
+                chkMinorDash.value = false;
+                syncMinorEnabled();
+                ddBlendMode.selection = 0;
+                chkTint.value = false;
+                edTintOp.text = "10";
+                edTintOp.enabled = false;
+                edCornerRad.text = "0";
+                edSkew.text = "0";
+                chkRenderable.value = false;
+                chkLabels.value = false;
+                edTrimDur.text = "1";
+                chkTrimSeq.value = false;
+
+                if (Logger) Logger.aeEvent("STYLE_RESET_DEFAULTS", "ok");
+                saveState();
+                applyLiveStyleToComp();
+            };
+
+            // Restore saved tab selection
+            if (state.activeTab >= 0 && state.activeTab <= 3) {
+                try { mainTabs.selection = mainTabs.children[state.activeTab]; } catch (eTab) {}
+            }
+            syncShowHideLabel();
+
+            // -----------------------------------------------------------------
+            // ZERO-FLICKER REDRAW & ACTIVE SYNC
+            // -----------------------------------------------------------------
+            function redrawBrowserVisible(browser) {
+                if (!browser) return;
+                for (var i = 0; i < browser.cards.length; i++) {
+                    if (browser.cards[i].visibleInFilter) {
+                        browser.cards[i].preview.notify("onDraw");
+                    }
+                }
+            }
+
+            function redrawAllVisibleThumbnails() {
+                redrawBrowserVisible(shapeBrowser);
+                redrawBrowserVisible(guideBrowser);
+            }
+
+            function syncActiveGrids(comp) {
+                try {
+                    var res = AEAdapter.getActiveGridIds(comp);
+                    activeGridIds = res.map;
+
+                    for (var i = 0; i < shapeBrowser.cards.length; i++) {
+                        var card = shapeBrowser.cards[i];
+                        var nowActive = !!activeGridIds[card.gridDef.id];
+                        if (nowActive !== card.wasActive) {
+                            card.wasActive = nowActive;
+                            card.preview.notify("onDraw");
+                        }
+                    }
+                } catch (e) {
+                    if (Logger) Logger.error("UI", "syncActiveGrids failed", e);
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // RESPONSIVE MENU WRAPPING & RESIZE
+            // -----------------------------------------------------------------
+            function applyResponsiveMenuMode(panelWidth) {
+                var wantNarrow = (panelWidth < NARROW_THRESHOLD);
+                if (wantNarrow === isNarrowMode) return false;
+                isNarrowMode = wantNarrow;
+
+                for (var i = 0; i < wrapGroups.length; i++) {
+                    var wg = wrapGroups[i];
+                    wg.grp.orientation = wantNarrow ? "column" : "row";
+                    wg.grp.alignChildren = wantNarrow ? ["left", "top"] : ["left", "center"];
+                    wg.grp.spacing = wantNarrow ? wg.colSpacing : wg.rowSpacing;
+                }
+                if (Logger) Logger.info("UI_LAYOUT", "Menu mode switched -> narrow=" + wantNarrow + " (w=" + panelWidth + ")");
+                return true;
+            }
+
+            function adjustSizes(force) {
+                if (isAdjusting) return;
+                if (!myPanel || !myPanel.size) return;
+                var pw = myPanel.size[0];
+                var ph = myPanel.size[1];
+                if (!pw || !ph || pw <= 0 || ph <= 0) return;
+
+                var modeChanged = applyResponsiveMenuMode(pw);
+                if (!force && !modeChanged && pw === lastLayoutW && ph === lastLayoutH) return;
+
+                isAdjusting = true;
+                try {
+                    if (modeChanged) {
+                        // Only re-layout containers when crossing the 395px narrow threshold
+                        myPanel.layout.layout(true);
+                    }
+                    lastLayoutW = pw;
+                    lastLayoutH = ph;
+                    if (Logger) Logger.info("UI_LAYOUT", "adjustSizes " + pw + "x" + ph + " force=" + !!force + " narrow=" + isNarrowMode);
+                    layoutGridBrowser(shapeBrowser, state.category, edSearch.text, isNarrowMode ? 114 : 62);
+                    layoutGridBrowser(guideBrowser, state.guideCategory, "", isNarrowMode ? 62 : 36);
+                } catch (e) {
+                    if (Logger) Logger.error("UI_LAYOUT", "adjustSizes failed", e);
+                } finally {
+                    isAdjusting = false;
+                }
+            }
+
+            function routeWheelToActiveTab(ev) {
+                var idx = getActiveTabIndex();
+                if (idx === 0 && shapeBrowser && shapeBrowser.handleWheel) {
+                    shapeBrowser.handleWheel(ev);
+                } else if (idx === 1 && guideBrowser && guideBrowser.handleWheel) {
+                    guideBrowser.handleWheel(ev);
+                }
+            }
+            function routeDragMoveToActiveTab(ev) {
+                var idx = getActiveTabIndex();
+                if (idx === 0 && shapeBrowser && shapeBrowser.moveDrag) shapeBrowser.moveDrag(ev);
+                else if (idx === 1 && guideBrowser && guideBrowser.moveDrag) guideBrowser.moveDrag(ev);
+            }
+            function routeDragEndToActiveTab(ev) {
+                if (shapeBrowser && shapeBrowser.endDrag) shapeBrowser.endDrag(ev);
+                if (guideBrowser && guideBrowser.endDrag) guideBrowser.endDrag(ev);
+            }
+            try { mainTabs.addEventListener("mousewheel", routeWheelToActiveTab); } catch (eWT) {}
+            try { mainTabs.addEventListener("wheel", routeWheelToActiveTab); } catch (eWT2) {}
+            try { myPanel.addEventListener("mousewheel", routeWheelToActiveTab); } catch (eWP) {}
+            try { myPanel.addEventListener("wheel", routeWheelToActiveTab); } catch (eWP2) {}
+            try { myPanel.addEventListener("mousemove", routeDragMoveToActiveTab); } catch (eDM) {}
+            try { myPanel.addEventListener("mouseup", routeDragEndToActiveTab); } catch (eDE) {}
+            try { mainTabs.addEventListener("mousemove", routeDragMoveToActiveTab); } catch (eDM2) {}
+            try { mainTabs.addEventListener("mouseup", routeDragEndToActiveTab); } catch (eDE2) {}
+
+            mainTabs.onChange = function() {
+                var idx = getActiveTabIndex();
+                state.activeTab = idx;
+                syncShowHideLabel();
+                if (Logger) Logger.aeEvent("TAB_CHANGE", "tab=" + idx);
+                saveState();
+                adjustSizes(true);
+            };
+
+            myPanel.onResize = function() {
+                if (!isAdjusting) {
+                    try {
+                        myPanel.layout.resize();
+                    } catch (eRes) {}
+                }
+                adjustSizes(false);
+            };
+
+            myPanel.onActivate = function() {
+                if (Logger) Logger.aeEvent("PANEL_ACTIVATE", "syncing active comp");
+                syncActiveGrids(AEAdapter.getActiveComp());
+            };
+
+            if (Logger) Logger.info("UI", "Running initial layout(true)");
+            myPanel.layout.layout(true);
+            if (myPanel instanceof Window) {
+                myPanel.center();
+                myPanel.show();
+            }
+
+            adjustSizes(true);
+            syncActiveGrids(AEAdapter.getActiveComp());
+            if (Logger) Logger.info("UI", "UIController.init completed successfully");
+        }
+    };
+
+    S.ThemeCache = { getForControl: getControlTheme };
+    S.UIController = UIController;
+})(SwissStudio);

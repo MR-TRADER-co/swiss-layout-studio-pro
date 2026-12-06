@@ -1,0 +1,26 @@
+# OS clutter
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Editor / IDE configs
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# After Effects projects, autosaves & logs
+*.aep
+*.aepx
+Adobe After Effects Auto-Save/
+(SwissGrid_Logs)/
+*.log
+
+# Build & temporary artifacts
+dist/
+build/
+tmp/
+*.jsxbin.bak

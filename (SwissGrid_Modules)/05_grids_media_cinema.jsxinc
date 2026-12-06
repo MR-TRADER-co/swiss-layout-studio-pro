@@ -1,0 +1,339 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 05_grids_media_cinema.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 05_grids_media_cinema.jsxinc
+ * Fixed Original Instagram Grids (4) + New Social Media (3) + Cinema & Broadcast (5)
+ */
+(function(S) {
+    var Reg = S.GridRegistry;
+    var Geo = S.GeometryEngine;
+
+    // =========================================================================
+    // SOCIAL MEDIA (Fixed Originals + New Models)
+    // =========================================================================
+
+    // 1. IG Post (4:5)
+    Reg.register({
+        id: "igpost45",
+        layerName: "SwissGrid_IGPost45",
+        displayName: "IG Post (4:5)",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 4 / 5);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            var leftX = b.x + b.w * (34 / 1080);
+            var rightX = b.x + b.w * (1046 / 1080);
+            var midX = b.x + b.w / 2;
+            var midY = b.y + b.h / 2;
+
+            desc.lines.push([leftX, b.y, leftX, b.y + b.h]);
+            desc.lines.push([rightX, b.y, rightX, b.y + b.h]);
+            desc.lines.push([midX, b.y, midX, b.y + b.h]);
+            desc.lines.push([leftX, midY, rightX, midY]);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, leftX, midX, rightX, b.x + b.w];
+            desc.guidesH = [b.y, midY, b.y + b.h];
+            desc.snapCells = { xBounds: [leftX, midX, rightX], yBounds: [b.y, midY, b.y + b.h] };
+            return desc;
+        }
+    });
+
+    // 2. IG Story (9:16) - Fixed broken 6-arg addLine bug; explicit 4 borders + safe horizontals + center
+    Reg.register({
+        id: "igstory916",
+        layerName: "SwissGrid_IGStory916",
+        displayName: "IG Story (9:16)",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 9 / 16);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            var topSafe = b.y + b.h * (155 / 1920);
+            var botSafe = b.y + b.h * (1765 / 1920);
+            var midY = b.y + b.h / 2;
+
+            desc.lines.push([b.x, topSafe, b.x + b.w, topSafe]);
+            desc.lines.push([b.x, botSafe, b.x + b.w, botSafe]);
+            desc.lines.push([b.x, midY, b.x + b.w, midY]);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, b.x + b.w];
+            desc.guidesH = [b.y, topSafe, midY, botSafe, b.y + b.h];
+            desc.snapCells = { xBounds: [b.x, b.x + b.w], yBounds: [topSafe, midY, botSafe] };
+            return desc;
+        }
+    });
+
+    // 3. IG Reels (9:16 + 3:4) - Fixed skewed sY + h/2 -> sY + sH/2 and clear label
+    Reg.register({
+        id: "igreels",
+        layerName: "SwissGrid_IGReels",
+        displayName: "IG Reels (9:16 + 3:4)",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 9 / 16);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            var topY = b.y + b.h * 0.125;
+            var botY = b.y + b.h * 0.875;
+            var midX = b.x + b.w / 2;
+            var midY = b.y + b.h / 2;
+
+            desc.lines.push([b.x, topY, b.x + b.w, topY]);
+            desc.lines.push([b.x, botY, b.x + b.w, botY]);
+            desc.lines.push([midX, topY, midX, botY]);
+            desc.lines.push([b.x, midY, b.x + b.w, midY]);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, midX, b.x + b.w];
+            desc.guidesH = [b.y, topY, midY, botY, b.y + b.h];
+            desc.snapCells = { xBounds: [b.x, midX, b.x + b.w], yBounds: [topY, midY, botY] };
+            return desc;
+        }
+    });
+
+    // 4. IG Reels Text Safe - Fixed aspect distortion (fitted 9:16 reference box first)
+    Reg.register({
+        id: "igtextsafe",
+        layerName: "SwissGrid_IGTextSafe",
+        displayName: "IG Reels Text Safe",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 9 / 16);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            var top220 = b.y + b.h * (220 / 1920);
+            var bot1600 = b.y + b.h * (1600 / 1920);
+            desc.lines.push([b.x, top220, b.x + b.w, top220]);
+            desc.lines.push([b.x, bot1600, b.x + b.w, bot1600]);
+
+            // 1010x1440 centered inside 9:16 box
+            var pW = b.w * (1010 / 1080);
+            var pH = b.h * (1440 / 1920);
+            var pX = b.x + (b.w - pW) / 2;
+            var pY = b.y + (b.h - pH) / 2;
+            Geo.addRectLines(desc, pX, pY, pW, pH);
+
+            // 1350 height band centered inside 9:16 box
+            var yH = b.h * (1350 / 1920);
+            var yY = b.y + (b.h - yH) / 2;
+            desc.lines.push([b.x, yY, b.x + b.w, yY]);
+            desc.lines.push([b.x, yY + yH, b.x + b.w, yY + yH]);
+
+            // 810x1080 thumbnail safe box centered inside 9:16 box
+            var tW = b.w * (810 / 1080);
+            var tH = b.h * (1080 / 1920);
+            var tX = b.x + (b.w - tW) / 2;
+            var tY = b.y + (b.h - tH) / 2;
+            Geo.addRectLines(desc, tX, tY, tW, tH);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, pX, tX, tX + tW, pX + pW, b.x + b.w];
+            desc.guidesH = [b.y, top220, pY, yY, tY, tY + tH, yY + yH, pY + pH, bot1600, b.y + b.h];
+            desc.snapCells = { xBounds: [tX, tX + tW], yBounds: [tY, tY + tH] };
+            return desc;
+        }
+    });
+
+    // 5. TikTok Safe Zone (New)
+    Reg.register({
+        id: "tiktoksafe",
+        layerName: "SwissGrid_TikTokSafe",
+        displayName: "TikTok Safe Zone",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 9 / 16);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            var topY = b.y + b.h * (130 / 1920);
+            var botY = b.y + b.h * (1 - 380 / 1920);
+            var rightX = b.x + b.w * (1 - 150 / 1080);
+            var leftSafe = b.x + b.w * (60 / 1080);
+
+            desc.lines.push([b.x, topY, b.x + b.w, topY]);
+            desc.lines.push([b.x, botY, b.x + b.w, botY]);
+            desc.lines.push([rightX, topY, rightX, botY]);
+            desc.lines.push([leftSafe, topY, leftSafe, botY]);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, leftSafe, rightX, b.x + b.w];
+            desc.guidesH = [b.y, topY, botY, b.y + b.h];
+            desc.snapCells = { xBounds: [leftSafe, rightX], yBounds: [topY, botY] };
+            return desc;
+        }
+    });
+
+    // 6. YT Shorts Safe Zone (New)
+    Reg.register({
+        id: "ytshortssafe",
+        layerName: "SwissGrid_YTShortsSafe",
+        displayName: "YT Shorts Safe Zone",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 9 / 16);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            var topY = b.y + b.h * (140 / 1920);
+            var botY = b.y + b.h * (1 - 420 / 1920);
+            var rightX = b.x + b.w * (1 - 160 / 1080);
+            var leftSafe = b.x + b.w * (50 / 1080);
+
+            desc.lines.push([b.x, topY, b.x + b.w, topY]);
+            desc.lines.push([b.x, botY, b.x + b.w, botY]);
+            desc.lines.push([rightX, topY, rightX, botY]);
+            desc.lines.push([leftSafe, topY, leftSafe, botY]);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, leftSafe, rightX, b.x + b.w];
+            desc.guidesH = [b.y, topY, botY, b.y + b.h];
+            desc.snapCells = { xBounds: [leftSafe, rightX], yBounds: [topY, botY] };
+            return desc;
+        }
+    });
+
+    // 7. YT End-Screen / Lower 3rd (New)
+    Reg.register({
+        id: "ytendscreen",
+        layerName: "SwissGrid_YTEndScreen",
+        displayName: "YT End-Screen / L3rd",
+        category: "Social Media",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var b = Geo.fitAspectRect(w, h, 16 / 9);
+            Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+            // End-screen safe inset (approx 5% horizontal, 8% vertical)
+            var sX = b.x + b.w * 0.05;
+            var sY = b.y + b.h * 0.08;
+            var sW = b.w * 0.90;
+            var sH = b.h * 0.84;
+            Geo.addRectLines(desc, sX, sY, sW, sH);
+
+            // Left & Right end-screen video card guide boxes
+            var cardW = b.w * 0.28;
+            var cardH = cardW * (9 / 16);
+            var cardY = b.y + b.h * 0.30;
+            var cardL = b.x + b.w * 0.08;
+            var cardR = b.x + b.w - b.w * 0.08 - cardW;
+            Geo.addRectLines(desc, cardL, cardY, cardW, cardH);
+            Geo.addRectLines(desc, cardR, cardY, cardW, cardH);
+
+            // Subscribe channel badge circle in center
+            desc.ellipses.push({ cx: b.x + b.w * 0.5, cy: cardY + cardH * 0.5, rx: b.w * 0.055, ry: b.w * 0.055 });
+
+            // Broadcast Lower-Third band
+            var l3Top = b.y + b.h * 0.74;
+            var l3Bot = b.y + b.h * 0.90;
+            desc.lines.push([sX, l3Top, sX + sW, l3Top]);
+            desc.lines.push([sX, l3Bot, sX + sW, l3Bot]);
+
+            desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+            desc.guidesV = [b.x, sX, cardL, cardL + cardW, b.x + b.w * 0.5, cardR, cardR + cardW, sX + sW, b.x + b.w];
+            desc.guidesH = [b.y, sY, cardY, cardY + cardH, l3Top, l3Bot, sY + sH, b.y + b.h];
+            desc.snapCells = { xBounds: [sX, b.x + b.w * 0.5, sX + sW], yBounds: [sY, l3Top, l3Bot] };
+            return desc;
+        }
+    });
+
+    // =========================================================================
+    // CINEMA & BROADCAST (5 New Models)
+    // =========================================================================
+
+    function registerAspectFrame(id, layerName, displayName, aspectRatio) {
+        Reg.register({
+            id: id,
+            layerName: layerName,
+            displayName: displayName,
+            category: "Cinema & Broadcast",
+            supportsGuides: true,
+            supportsFlipRotate: true,
+            supportsMatte: true,
+            generate: function(w, h) {
+                var desc = Geo.createDescriptor();
+                var b = Geo.fitAspectRect(w, h, aspectRatio);
+                Geo.addRectLines(desc, b.x, b.y, b.w, b.h);
+
+                var midX = b.x + b.w / 2;
+                var midY = b.y + b.h / 2;
+                var ch = Math.min(b.w, b.h) * 0.06;
+                desc.lines.push([midX - ch, midY, midX + ch, midY]);
+                desc.lines.push([midX, midY - ch, midX, midY + ch]);
+
+                desc.matteRect = { x: b.x, y: b.y, w: b.w, h: b.h };
+                desc.guidesV = [b.x, midX, b.x + b.w];
+                desc.guidesH = [b.y, midY, b.y + b.h];
+                desc.snapCells = { xBounds: [b.x, midX, b.x + b.w], yBounds: [b.y, midY, b.y + b.h] };
+                return desc;
+            }
+        });
+    }
+
+    registerAspectFrame("cinema239", "SwissGrid_Cinema239", "Anamorphic 2.39:1", 2.39);
+    registerAspectFrame("cinema235", "SwissGrid_Cinema235", "CinemaScope 2.35:1", 2.35);
+    registerAspectFrame("cinema185", "SwissGrid_Cinema185", "Flat 1.85:1", 1.85);
+    registerAspectFrame("aspect43", "SwissGrid_Aspect43", "Classic 4:3", 4 / 3);
+
+    // 12. SMPTE Action/Title Safe
+    Reg.register({
+        id: "smptesafe",
+        layerName: "SwissGrid_SMPTESafe",
+        displayName: "SMPTE Action/Title",
+        category: "Cinema & Broadcast",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsMatte: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            // 90% Action Safe (5% margin each side)
+            var aX = w * 0.05, aY = h * 0.05, aW = w * 0.90, aH = h * 0.90;
+            Geo.addRectLines(desc, aX, aY, aW, aH);
+
+            // 80% Title Safe (10% margin each side)
+            var tX = w * 0.10, tY = h * 0.10, tW = w * 0.80, tH = h * 0.80;
+            Geo.addRectLines(desc, tX, tY, tW, tH);
+
+            // Center crosshairs & edge tick marks
+            var midX = w / 2, midY = h / 2;
+            var ch = Math.min(w, h) * 0.05;
+            desc.lines.push([midX - ch, midY, midX + ch, midY]);
+            desc.lines.push([midX, midY - ch, midX, midY + ch]);
+
+            desc.matteRect = { x: aX, y: aY, w: aW, h: aH };
+            desc.guidesV = [aX, tX, midX, tX + tW, aX + aW];
+            desc.guidesH = [aY, tY, midY, tY + tH, aY + aH];
+            desc.snapCells = { xBounds: [tX, midX, tX + tW], yBounds: [tY, midY, tY + tH] };
+            return desc;
+        }
+    });
+})(SwissStudio);

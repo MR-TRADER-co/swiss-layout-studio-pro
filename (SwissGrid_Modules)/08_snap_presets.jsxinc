@@ -1,0 +1,477 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 08_snap_presets.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 08_snap_presets.jsxinc
+ * SnapEngine (Snap Position & Fit Layer to Grid Cell)
+ * PresetManager (Custom Grid Builder + JSON Preset Save/Delete/Import/Export)
+ */
+(function(S) {
+    var Utils = S.Utils;
+    var JSONHelper = Utils.JSONHelper;
+    var MathHelper = Utils.MathHelper;
+    var StringHelper = Utils.StringHelper;
+    var GeometryEngine = S.GeometryEngine;
+    var AEAdapter = S.AEAdapter;
+    var Storage = S.Storage;
+
+    // =========================================================================
+    // PresetManager
+    // =========================================================================
+    var PresetManager = {
+        sanitizeParams: function(params) {
+            var p = params || {};
+            return {
+                cols: MathHelper.clamp(Math.round(Number(p.cols) || 4), 1, 24),
+                rows: MathHelper.clamp(Math.round(Number(p.rows) || 3), 1, 24),
+                marginPct: MathHelper.clamp(Number(p.marginPct) || 0, 0, 25),
+                gutterPct: MathHelper.clamp(Number(p.gutterPct) || 0, 0, 15),
+                style: (p.style === "dots" || p.style === "crosshairs") ? p.style : "lines"
+            };
+        },
+
+        generateCustomDescriptor: function(w, h, rawParams, isPreview) {
+            var params = PresetManager.sanitizeParams(rawParams);
+            var desc = GeometryEngine.createDescriptor();
+            var base = Math.min(w, h);
+            var marginX = base * (params.marginPct / 100);
+            var marginY = base * (params.marginPct / 100);
+            var gutterX = (params.cols <= 1) ? 0 : (base * (params.gutterPct / 100));
+            var gutterY = (params.rows <= 1) ? 0 : (base * (params.gutterPct / 100));
+
+            if (marginX * 2 + gutterX * (params.cols - 1) >= w - 4) {
+                marginX = w * 0.04;
+                gutterX = (params.cols <= 1) ? 0 : w * 0.01;
+            }
+            if (marginY * 2 + gutterY * (params.rows - 1) >= h - 4) {
+                marginY = h * 0.04;
+                gutterY = (params.rows <= 1) ? 0 : h * 0.01;
+            }
+
+            var availW = w - marginX * 2;
+            var availH = h - marginY * 2;
+            var colW = (availW - gutterX * (params.cols - 1)) / params.cols;
+            var rowH = (availH - gutterY * (params.rows - 1)) / params.rows;
+
+            var xBounds = [marginX];
+            var yBounds = [marginY];
+            var c, r;
+
+            for (c = 0; c < params.cols; c++) {
+                var left = marginX + c * (colW + gutterX);
+                var right = left + colW;
+                if (c > 0) xBounds.push(left);
+                if (c < params.cols - 1) xBounds.push(right);
+            }
+            xBounds.push(w - marginX);
+
+            for (r = 0; r < params.rows; r++) {
+                var top = marginY + r * (rowH + gutterY);
+                var bot = top + rowH;
+                if (r > 0) yBounds.push(top);
+                if (r < params.rows - 1) yBounds.push(bot);
+            }
+            yBounds.push(h - marginY);
+
+            xBounds = MathHelper.uniqueSortedNumbers(xBounds, 0.01);
+            yBounds = MathHelper.uniqueSortedNumbers(yBounds, 0.01);
+
+            desc.guidesV = xBounds;
+            desc.guidesH = yBounds;
+            desc.snapCells = { xBounds: xBounds, yBounds: yBounds };
+
+            if (params.style === "lines") {
+                for (c = 0; c < xBounds.length; c++) {
+                    desc.lines.push([xBounds[c], 0, xBounds[c], h]);
+                }
+                for (r = 0; r < yBounds.length; r++) {
+                    desc.lines.push([0, yBounds[r], w, yBounds[r]]);
+                }
+            } else {
+                var dotStyle = (params.style === "crosshairs") ? "cross" : "dot";
+                var radius = (dotStyle === "cross")
+                    ? Math.max(4, base * (isPreview ? 0.03 : 0.012))
+                    : Math.max(2, base * (isPreview ? 0.016 : 0.005));
+                var maxCount = isPreview ? 30 : 120;
+                var added = 0;
+                for (r = 0; r < yBounds.length; r++) {
+                    for (c = 0; c < xBounds.length; c++) {
+                        if (added >= maxCount) break;
+                        desc.dots.push({
+                            x: xBounds[c],
+                            y: yBounds[r],
+                            r: radius,
+                            style: dotStyle
+                        });
+                        added++;
+                    }
+                    if (added >= maxCount) break;
+                }
+            }
+
+            return desc;
+        },
+
+        applyCustomGrid: function(comp, rawParams, opts, asGuides) {
+            if (!comp) return false;
+            var params = PresetManager.sanitizeParams(rawParams);
+            var bounds = AEAdapter.getTargetBounds(comp, opts.scope || "comp");
+            if (!bounds) return false;
+
+            var par = bounds.isLayer ? 1 : comp.pixelAspect;
+            var desc = PresetManager.generateCustomDescriptor(bounds.w * par, bounds.h, params, false);
+            desc = GeometryEngine.transformDescriptor(
+                desc, bounds.w * par, bounds.h, bounds.w * par, bounds.h,
+                0, !!opts.flipH, !!opts.flipV, par
+            );
+
+            if (asGuides) {
+                return AEAdapter.applyNativeGuidesFromDescriptor(comp, desc, bounds.x, bounds.y, true);
+            }
+
+            var customId = "custom_" + params.cols + "x" + params.rows + "_" + params.style;
+            var layerName = "SwissGrid_Custom_" + params.cols + "x" + params.rows;
+            var shapeOpts = {
+                color: opts.color,
+                width: opts.width,
+                opacity: opts.opacity,
+                dashed: opts.dashed,
+                letterboxMatte: false,
+                responsiveMode: false,
+                shyGrids: opts.shyGrids,
+                mode: opts.mode,
+                flipH: opts.flipH,
+                flipV: opts.flipV,
+                rotationDeg: 0,
+                customParams: params
+            };
+
+            return AEAdapter.runUndoable("Create Custom Swiss Grid", function() {
+                if (opts.mode === "solo") {
+                    AEAdapter.clearAllGrids(comp);
+                }
+                AEAdapter.createShapeGridFromDescriptor(
+                    comp, customId, layerName, "Custom Grid",
+                    desc, bounds, shapeOpts, null
+                );
+                return true;
+            });
+        },
+
+        savePreset: function(name, rawParams, state) {
+            var cleanName = StringHelper.trim(name);
+            if (!cleanName) return false;
+            var params = PresetManager.sanitizeParams(rawParams);
+            if (!state.userPresets) state.userPresets = [];
+
+            var updated = false;
+            for (var i = 0; i < state.userPresets.length; i++) {
+                if (state.userPresets[i].name === cleanName) {
+                    state.userPresets[i].params = params;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                state.userPresets.push({ name: cleanName, params: params });
+            }
+            Storage.save(state);
+            return true;
+        },
+
+        deletePreset: function(name, state) {
+            if (!state.userPresets) return false;
+            for (var i = 0; i < state.userPresets.length; i++) {
+                if (state.userPresets[i].name === name) {
+                    state.userPresets.splice(i, 1);
+                    Storage.save(state);
+                    return true;
+                }
+            }
+            return false;
+        },
+
+        exportPresetsToFile: function(state) {
+            var presets = (state && state.userPresets) ? state.userPresets : [];
+            if (presets.length === 0) {
+                alert("No saved presets to export.");
+                return false;
+            }
+            var file = File.saveDialog("Export Swiss Grid Presets (.json)", "JSON Files:*.json");
+            if (!file) return false;
+            if (!StringHelper.contains(file.name, ".json")) {
+                file = new File(file.fsName + ".json");
+            }
+            var payload = JSONHelper.stringify({
+                app: "SwissLayoutStudioPro",
+                version: S.version,
+                presets: presets
+            });
+            try {
+                file.encoding = "UTF-8";
+                if (file.open("w")) {
+                    file.write(payload);
+                    file.close();
+                    return true;
+                }
+            } catch (e) {
+                alert("Failed to write preset file: " + e.toString());
+            }
+            return false;
+        },
+
+        importPresetsFromFile: function(state) {
+            var file = File.openDialog("Import Swiss Grid Presets (.json)", "JSON Files:*.json");
+            if (!file) return 0;
+            try {
+                file.encoding = "UTF-8";
+                if (!file.open("r")) return 0;
+                var raw = file.read();
+                file.close();
+                var parsed = JSONHelper.parse(raw);
+                var list = (parsed && parsed.presets) ? parsed.presets : parsed;
+                if (!Utils.ArrayHelper.isArray(list)) {
+                    alert("Invalid preset JSON format.");
+                    return 0;
+                }
+                var count = 0;
+                for (var i = 0; i < list.length; i++) {
+                    var item = list[i];
+                    if (item && typeof item.name === "string" && item.params) {
+                        PresetManager.savePreset(item.name, item.params, state);
+                        count++;
+                    }
+                }
+                return count;
+            } catch (e) {
+                alert("Failed to import presets: " + e.toString());
+                return 0;
+            }
+        }
+    };
+
+    // =========================================================================
+    // SnapEngine
+    // =========================================================================
+    function getSnapDescriptor(comp) {
+        var active = AEAdapter.getActiveGridLayers(comp);
+        if (active.length === 0) {
+            return {
+                xBounds: [0, comp.width / 3, (2 * comp.width) / 3, comp.width],
+                yBounds: [0, comp.height / 3, (2 * comp.height) / 3, comp.height],
+                matteRect: null
+            };
+        }
+
+        // Use topmost active grid layer
+        var top = active[0];
+        var meta = top.meta || {};
+        var bounds = meta.bounds || { x: 0, y: 0, w: comp.width, h: comp.height };
+        var par = (meta.scope === "layer") ? 1 : comp.pixelAspect;
+        var desc = null;
+
+        if (meta.customParams) {
+            desc = PresetManager.generateCustomDescriptor(bounds.w * par, bounds.h, meta.customParams, false);
+            desc = GeometryEngine.transformDescriptor(
+                desc, bounds.w * par, bounds.h, bounds.w * par, bounds.h,
+                0, !!meta.flipH, !!meta.flipV, par
+            );
+        } else {
+            desc = GeometryEngine.getGeometry(top.id, bounds.w, bounds.h, {
+                isPreview: false,
+                flipH: !!meta.flipH,
+                flipV: !!meta.flipV,
+                rotationDeg: meta.rotationDeg || 0,
+                pixelAspect: par
+            });
+        }
+
+        var xBounds = (desc && desc.snapCells && desc.snapCells.xBounds.length >= 2)
+            ? desc.snapCells.xBounds
+            : [0, bounds.w / 2, bounds.w];
+        var yBounds = (desc && desc.snapCells && desc.snapCells.yBounds.length >= 2)
+            ? desc.snapCells.yBounds
+            : [0, bounds.h / 2, bounds.h];
+
+        var outX = [];
+        var outY = [];
+        for (var i = 0; i < xBounds.length; i++) outX.push(bounds.x + xBounds[i]);
+        for (var j = 0; j < yBounds.length; j++) outY.push(bounds.y + yBounds[j]);
+
+        var mr = null;
+        if (desc && desc.matteRect) {
+            mr = {
+                x: bounds.x + desc.matteRect.x,
+                y: bounds.y + desc.matteRect.y,
+                w: desc.matteRect.w,
+                h: desc.matteRect.h
+            };
+        }
+
+        return { xBounds: outX, yBounds: outY, matteRect: mr };
+    }
+
+    function shiftLayerPosition2D(layer, dx, dy) {
+        var tr = layer.transform;
+        try {
+            if (tr.position && tr.position.dimensionsSeparated) {
+                var px = tr.property("ADBE Position_0");
+                var py = tr.property("ADBE Position_1");
+                px.setValue(px.value + dx);
+                py.setValue(py.value + dy);
+                return;
+            }
+        } catch (e) {}
+        var pos = tr.position.value;
+        if (pos.length === 3) {
+            tr.position.setValue([pos[0] + dx, pos[1] + dy, pos[2]]);
+        } else {
+            tr.position.setValue([pos[0] + dx, pos[1] + dy]);
+        }
+    }
+
+    function getSelectedContentLayers(comp) {
+        var sel = comp.selectedLayers;
+        var out = [];
+        for (var i = 0; i < sel.length; i++) {
+            var isLbl = (typeof AEAdapter.isLabelLayer === "function") ? AEAdapter.isLabelLayer(sel[i]) : false;
+            if (!AEAdapter.isGridLayer(sel[i]) && !AEAdapter.isVPLayer(sel[i]) && !isLbl) {
+                out.push(sel[i]);
+            }
+        }
+        return out;
+    }
+
+    var SnapEngine = {
+        snapSelectedPosition: function(comp) {
+            if (!comp) return false;
+            var targets = getSelectedContentLayers(comp);
+            if (targets.length === 0) {
+                alert("Please select at least one layer to snap to the active grid.");
+                return false;
+            }
+
+            var grid = getSnapDescriptor(comp);
+            var xs = grid.xBounds;
+            var ys = grid.yBounds;
+
+            // Collect both intersections and cell centers as snap candidates
+            var candX = [];
+            var candY = [];
+            var i;
+            for (i = 0; i < xs.length; i++) {
+                candX.push(xs[i]);
+                if (i < xs.length - 1) candX.push((xs[i] + xs[i + 1]) / 2);
+            }
+            for (i = 0; i < ys.length; i++) {
+                candY.push(ys[i]);
+                if (i < ys.length - 1) candY.push((ys[i] + ys[i + 1]) / 2);
+            }
+
+            return AEAdapter.runUndoable("Snap Layer to Swiss Grid", function() {
+                for (var tIdx = 0; tIdx < targets.length; tIdx++) {
+                    var layer = targets[tIdx];
+                    var b = AEAdapter.computeLayerCompBounds(comp, layer);
+                    var cx = b.x + b.w / 2;
+                    var cy = b.y + b.h / 2;
+
+                    var bestX = candX[0], bestDX = Math.abs(candX[0] - cx);
+                    for (var xi = 1; xi < candX.length; xi++) {
+                        var d1 = Math.abs(candX[xi] - cx);
+                        if (d1 < bestDX) { bestDX = d1; bestX = candX[xi]; }
+                    }
+
+                    var bestY = candY[0], bestDY = Math.abs(candY[0] - cy);
+                    for (var yi = 1; yi < candY.length; yi++) {
+                        var d2 = Math.abs(candY[yi] - cy);
+                        if (d2 < bestDY) { bestDY = d2; bestY = candY[yi]; }
+                    }
+
+                    shiftLayerPosition2D(layer, bestX - cx, bestY - cy);
+                }
+                return true;
+            });
+        },
+
+        fitSelectedToCell: function(comp) {
+            if (!comp) return false;
+            var targets = getSelectedContentLayers(comp);
+            if (targets.length === 0) {
+                alert("Please select at least one layer to fit into a grid cell.");
+                return false;
+            }
+
+            var grid = getSnapDescriptor(comp);
+            var xs = grid.xBounds;
+            var ys = grid.yBounds;
+
+            return AEAdapter.runUndoable("Fit Layer to Swiss Grid Cell", function() {
+                for (var tIdx = 0; tIdx < targets.length; tIdx++) {
+                    var layer = targets[tIdx];
+                    var b = AEAdapter.computeLayerCompBounds(comp, layer);
+                    var cx = b.x + b.w / 2;
+                    var cy = b.y + b.h / 2;
+
+                    var cellX0, cellX1, cellY0, cellY1;
+                    if (grid.matteRect && xs.length <= 2 && ys.length <= 2) {
+                        cellX0 = grid.matteRect.x;
+                        cellX1 = grid.matteRect.x + grid.matteRect.w;
+                        cellY0 = grid.matteRect.y;
+                        cellY1 = grid.matteRect.y + grid.matteRect.h;
+                    } else {
+                        // Find enclosing or nearest column span
+                        var colIdx = 0;
+                        var bestColDist = 1e9;
+                        for (var xi = 0; xi < xs.length - 1; xi++) {
+                            var midX = (xs[xi] + xs[xi + 1]) / 2;
+                            if (cx >= xs[xi] && cx <= xs[xi + 1]) {
+                                colIdx = xi;
+                                break;
+                            }
+                            var dx = Math.abs(cx - midX);
+                            if (dx < bestColDist) { bestColDist = dx; colIdx = xi; }
+                        }
+                        cellX0 = xs[colIdx];
+                        cellX1 = xs[colIdx + 1];
+
+                        var rowIdx = 0;
+                        var bestRowDist = 1e9;
+                        for (var yi = 0; yi < ys.length - 1; yi++) {
+                            var midY = (ys[yi] + ys[yi + 1]) / 2;
+                            if (cy >= ys[yi] && cy <= ys[yi + 1]) {
+                                rowIdx = yi;
+                                break;
+                            }
+                            var dy = Math.abs(cy - midY);
+                            if (dy < bestRowDist) { bestRowDist = dy; rowIdx = yi; }
+                        }
+                        cellY0 = ys[rowIdx];
+                        cellY1 = ys[rowIdx + 1];
+                    }
+
+                    var cellW = Math.max(4, cellX1 - cellX0);
+                    var cellH = Math.max(4, cellY1 - cellY0);
+                    var factor = Math.min(cellW / b.w, cellH / b.h);
+
+                    var sc = layer.transform.scale.value;
+                    if (sc.length === 3) {
+                        layer.transform.scale.setValue([sc[0] * factor, sc[1] * factor, sc[2]]);
+                    } else {
+                        layer.transform.scale.setValue([sc[0] * factor, sc[1] * factor]);
+                    }
+
+                    // Recompute visual center after scaling and align to cell center
+                    var bAfter = AEAdapter.computeLayerCompBounds(comp, layer);
+                    var targetCX = (cellX0 + cellX1) / 2;
+                    var targetCY = (cellY0 + cellY1) / 2;
+                    shiftLayerPosition2D(layer, targetCX - (bAfter.x + bAfter.w / 2), targetCY - (bAfter.y + bAfter.h / 2));
+                }
+                return true;
+            });
+        }
+    };
+
+    S.PresetManager = PresetManager;
+    S.SnapEngine = SnapEngine;
+})(SwissStudio);

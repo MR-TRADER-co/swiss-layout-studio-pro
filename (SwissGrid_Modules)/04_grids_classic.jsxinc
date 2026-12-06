@@ -1,0 +1,697 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 04_grids_classic.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 04_grids_classic.jsxinc
+ * Fixed Original Classic, Modular, Column/Row, Typography & Geometric Grids (33 Models)
+ * Consumes GridRegistry & GeometryEngine (Single Source of Truth)
+ */
+(function(S) {
+    var Reg = S.GridRegistry;
+    var Geo = S.GeometryEngine;
+    var PHI = 1.61803398875;
+
+    function buildGoldenSpiralData(w, h) {
+        var desc = Geo.createDescriptor();
+        var xG = 0, yG = 0, wG = w, hG = h;
+        var isLandscape = (w >= h);
+
+        if (isLandscape) {
+            var targetW = h * PHI;
+            if (targetW <= w) {
+                wG = targetW; hG = h; xG = (w - wG) / 2; yG = 0;
+            } else {
+                wG = w; hG = w / PHI; xG = 0; yG = (h - hG) / 2;
+            }
+        } else {
+            var targetH = w * PHI;
+            if (targetH <= h) {
+                wG = w; hG = targetH; xG = 0; yG = (h - hG) / 2;
+            } else {
+                hG = h; wG = h / PHI; xG = (w - wG) / 2; yG = 0;
+            }
+        }
+
+        var x = xG, y = yG, curW = wG, curH = hG;
+        var state = isLandscape ? 0 : 1;
+        var squares = [];
+
+        for (var i = 0; i < 8; i++) {
+            var sqX = 0, sqY = 0, sqS = 0;
+            var cutDir = state;
+            if (state === 0) {
+                sqS = curH; sqX = x; sqY = y; x += sqS; curW -= sqS; state = 1;
+                desc.guidesV.push(x);
+            } else if (state === 1) {
+                sqS = curW; sqX = x; sqY = y; y += sqS; curH -= sqS; state = 2;
+                desc.guidesH.push(y);
+            } else if (state === 2) {
+                sqS = curH; sqX = x + curW - sqS; sqY = y; curW -= sqS; state = 3;
+                desc.guidesV.push(x + curW);
+            } else if (state === 3) {
+                sqS = curW; sqX = x; sqY = y + curH - sqS; curH -= sqS; state = 0;
+                desc.guidesH.push(y + curH);
+            }
+            squares.push({ x: sqX, y: sqY, s: sqS, dir: cutDir });
+        }
+
+        Geo.addRectLines(desc, xG, yG, wG, hG);
+        desc.guidesV.push(xG, xG + wG);
+        desc.guidesH.push(yG, yG + hG);
+
+        desc.snapCells.xBounds = [xG, xG + wG];
+        desc.snapCells.yBounds = [yG, yG + hG];
+
+        return { desc: desc, squares: squares };
+    }
+
+    function registerNCols(colCount, marginRatio, gutterRatio) {
+        Reg.register({
+            id: "column" + colCount,
+            layerName: "SwissGrid_Column" + colCount,
+            displayName: "Column (" + colCount + "-Col)",
+            category: "Modular & Columns",
+            supportsGuides: true,
+            supportsFlipRotate: true,
+            supportsResponsive: true,
+            generate: function(w, h) {
+                var desc = Geo.createDescriptor();
+                var base = Math.min(w, h);
+                var margin = base * marginRatio;
+                var gutter = (colCount === 1) ? 0 : (base * gutterRatio);
+                var availW = w - (margin * 2);
+                if (availW <= 1) {
+                    margin = w * 0.04;
+                    gutter = (colCount === 1) ? 0 : (w * 0.015);
+                    availW = w - (margin * 2);
+                }
+                var colW = (availW - (gutter * (colCount - 1))) / colCount;
+
+                desc.lines.push([margin, 0, margin, h]);
+                desc.lines.push([w - margin, 0, w - margin, h]);
+                desc.guidesV.push(margin, w - margin);
+                desc.snapCells.xBounds.push(margin);
+
+                for (var i = 0; i < colCount; i++) {
+                    var left = margin + i * (colW + gutter);
+                    var right = left + colW;
+                    if (i > 0) {
+                        desc.lines.push([left, 0, left, h]);
+                        desc.guidesV.push(left);
+                        desc.snapCells.xBounds.push(left);
+                    }
+                    if (i < colCount - 1) {
+                        desc.lines.push([right, 0, right, h]);
+                        desc.guidesV.push(right);
+                        desc.snapCells.xBounds.push(right);
+                    }
+                }
+                desc.snapCells.xBounds.push(w - margin);
+                desc.snapCells.yBounds = [0, h];
+                return desc;
+            }
+        });
+    }
+
+    function registerNRows(rowCount, marginRatio, gutterRatio) {
+        Reg.register({
+            id: "row" + rowCount,
+            layerName: "SwissGrid_Row" + rowCount,
+            displayName: "Row (" + rowCount + "-Row)",
+            category: "Modular & Columns",
+            supportsGuides: true,
+            supportsFlipRotate: true,
+            supportsResponsive: true,
+            generate: function(w, h) {
+                var desc = Geo.createDescriptor();
+                var base = Math.min(w, h);
+                var margin = base * marginRatio;
+                var gutter = (rowCount === 1) ? 0 : (base * gutterRatio);
+                var availH = h - (margin * 2);
+                if (availH <= 1) {
+                    margin = h * 0.04;
+                    gutter = (rowCount === 1) ? 0 : (h * 0.015);
+                    availH = h - (margin * 2);
+                }
+                var rowH = (availH - (gutter * (rowCount - 1))) / rowCount;
+
+                desc.lines.push([0, margin, w, margin]);
+                desc.lines.push([0, h - margin, w, h - margin]);
+                desc.guidesH.push(margin, h - margin);
+                desc.snapCells.yBounds.push(margin);
+
+                for (var i = 0; i < rowCount; i++) {
+                    var top = margin + i * (rowH + gutter);
+                    var bottom = top + rowH;
+                    if (i > 0) {
+                        desc.lines.push([0, top, w, top]);
+                        desc.guidesH.push(top);
+                        desc.snapCells.yBounds.push(top);
+                    }
+                    if (i < rowCount - 1) {
+                        desc.lines.push([0, bottom, w, bottom]);
+                        desc.guidesH.push(bottom);
+                        desc.snapCells.yBounds.push(bottom);
+                    }
+                }
+                desc.snapCells.yBounds.push(h - margin);
+                desc.snapCells.xBounds = [0, w];
+                return desc;
+            }
+        });
+    }
+
+    function registerModular(n) {
+        Reg.register({
+            id: "modular" + n,
+            layerName: "SwissGrid_Modular" + n,
+            displayName: "Modular (" + n + "x" + n + ")",
+            category: "Modular & Columns",
+            supportsGuides: true,
+            supportsFlipRotate: true,
+            supportsResponsive: true,
+            generate: function(w, h) {
+                var desc = Geo.createDescriptor();
+                desc.snapCells.xBounds.push(0);
+                desc.snapCells.yBounds.push(0);
+                for (var i = 1; i < n; i++) {
+                    var x = w * (i / n);
+                    var y = h * (i / n);
+                    desc.lines.push([x, 0, x, h]);
+                    desc.lines.push([0, y, w, y]);
+                    desc.guidesV.push(x);
+                    desc.guidesH.push(y);
+                    desc.snapCells.xBounds.push(x);
+                    desc.snapCells.yBounds.push(y);
+                }
+                desc.snapCells.xBounds.push(w);
+                desc.snapCells.yBounds.push(h);
+                return desc;
+            }
+        });
+    }
+
+    // 1. Rule of Thirds
+    Reg.register({
+        id: "thirds",
+        layerName: "SwissGrid_Thirds",
+        displayName: "Rule of Thirds",
+        category: "Composition",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsResponsive: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var x1 = w / 3, x2 = 2 * w / 3;
+            var y1 = h / 3, y2 = 2 * h / 3;
+            desc.lines.push([x1, 0, x1, h], [x2, 0, x2, h], [0, y1, w, y1], [0, y2, w, y2]);
+            desc.guidesV = [x1, x2];
+            desc.guidesH = [y1, y2];
+            desc.snapCells = { xBounds: [0, x1, x2, w], yBounds: [0, y1, y2, h] };
+            return desc;
+        }
+    });
+
+    // 2. Golden Section
+    Reg.register({
+        id: "golden",
+        layerName: "SwissGrid_Golden",
+        displayName: "Golden Section",
+        category: "Composition",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsResponsive: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var x1 = w * 0.382, x2 = w * 0.618;
+            var y1 = h * 0.382, y2 = h * 0.618;
+            desc.lines.push([x1, 0, x1, h], [x2, 0, x2, h], [0, y1, w, y1], [0, y2, w, y2]);
+            desc.guidesV = [x1, x2];
+            desc.guidesH = [y1, y2];
+            desc.snapCells = { xBounds: [0, x1, x2, w], yBounds: [0, y1, y2, h] };
+            return desc;
+        }
+    });
+
+    // 3. Golden Triangle
+    Reg.register({
+        id: "goldentri",
+        layerName: "SwissGrid_GoldenTri",
+        displayName: "Golden Triangle",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var d2 = w * w + h * h;
+            desc.lines.push([0, h, w, 0]);
+            desc.lines.push([0, 0, (w * h * h) / d2, (h * w * w) / d2]);
+            desc.lines.push([w, h, (w * w * w) / d2, (h * h * h) / d2]);
+            return desc;
+        }
+    });
+
+    // 4. Golden Triangle (Inv)
+    Reg.register({
+        id: "goldentri2",
+        layerName: "SwissGrid_GoldenTri2",
+        displayName: "Golden Triangle (Inv)",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var d2 = w * w + h * h;
+            desc.lines.push([0, 0, w, h]);
+            desc.lines.push([0, h, (w * h * h) / d2, (h * h * h) / d2]);
+            desc.lines.push([w, 0, (w * w * w) / d2, (w * w * h) / d2]);
+            return desc;
+        }
+    });
+
+    // 5. Golden Spiral (Consistent orientation & crosshairs across preview and comp)
+    Reg.register({
+        id: "fibspiral",
+        layerName: "SwissGrid_FibSpiral",
+        displayName: "Golden Spiral",
+        category: "Composition",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var data = buildGoldenSpiralData(w, h);
+            var desc = data.desc;
+            var squares = data.squares;
+            var segs = opts.isPreview ? 10 : 18;
+
+            for (var j = 0; j < squares.length; j++) {
+                var sq = squares[j];
+                var cx, cy, startAngle, endAngle;
+                if (sq.dir === 0) {
+                    cx = sq.x + sq.s; cy = sq.y + sq.s; startAngle = Math.PI; endAngle = 1.5 * Math.PI;
+                } else if (sq.dir === 1) {
+                    cx = sq.x; cy = sq.y + sq.s; startAngle = 1.5 * Math.PI; endAngle = 2 * Math.PI;
+                } else if (sq.dir === 2) {
+                    cx = sq.x; cy = sq.y; startAngle = 0; endAngle = 0.5 * Math.PI;
+                } else {
+                    cx = sq.x + sq.s; cy = sq.y; startAngle = 0.5 * Math.PI; endAngle = Math.PI;
+                }
+                desc.arcs.push({
+                    cx: cx, cy: cy, r: sq.s,
+                    startAngle: startAngle, endAngle: endAngle, segments: segs
+                });
+            }
+            desc.lines.push([w / 2, 0, w / 2, h], [0, h / 2, w, h / 2]);
+            desc.guidesV.push(w / 2);
+            desc.guidesH.push(h / 2);
+            return desc;
+        }
+    });
+
+    // 6. Spiral Section
+    Reg.register({
+        id: "spiralbox",
+        layerName: "SwissGrid_SpiralBox",
+        displayName: "Spiral Section",
+        category: "Composition",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var data = buildGoldenSpiralData(w, h);
+            var desc = data.desc;
+            var squares = data.squares;
+            for (var j = 0; j < squares.length; j++) {
+                var sq = squares[j];
+                var xCut = (sq.dir === 0) ? (sq.x + sq.s) : sq.x;
+                var yCut = (sq.dir === 1) ? (sq.y + sq.s) : sq.y;
+                if (sq.dir === 0 || sq.dir === 2) {
+                    desc.lines.push([xCut, sq.y, xCut, sq.y + sq.s]);
+                } else {
+                    desc.lines.push([sq.x, yCut, sq.x + sq.s, yCut]);
+                }
+            }
+            return desc;
+        }
+    });
+
+    // 7. Dynamic Symmetry (14-line accurate geometric armature: 2 main diagonals + 4 perpendicular reciprocals + 4 midpoint-to-corner diagonals + H & V centerlines + 2 eye horizontals/verticals)
+    Reg.register({
+        id: "dynsym",
+        layerName: "SwissGrid_DynSym",
+        displayName: "Dynamic Symmetry",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            // 2 Main diagonals
+            desc.lines.push([0, 0, w, h]);
+            desc.lines.push([0, h, w, 0]);
+
+            // 4 Perpendicular reciprocals (clipped cleanly to frame edge)
+            if (w >= h) {
+                var rx = (h * h) / w;
+                desc.lines.push([0, h, rx, 0]);
+                desc.lines.push([w, 0, w - rx, h]);
+                desc.lines.push([0, 0, rx, h]);
+                desc.lines.push([w, h, w - rx, 0]);
+            } else {
+                var ry = (w * w) / h;
+                desc.lines.push([0, h, w, h - ry]);
+                desc.lines.push([w, 0, 0, ry]);
+                desc.lines.push([0, 0, w, ry]);
+                desc.lines.push([w, h, 0, h - ry]);
+            }
+
+            // 4 Midpoint-to-corner diagonals
+            desc.lines.push([w / 2, 0, 0, h]);
+            desc.lines.push([w / 2, 0, w, h]);
+            desc.lines.push([w / 2, h, 0, 0]);
+            desc.lines.push([w / 2, h, w, 0]);
+
+            // Horizontal & vertical centerlines
+            desc.lines.push([w / 2, 0, w / 2, h]);
+            desc.lines.push([0, h / 2, w, h / 2]);
+
+            // 2 Eye horizontals through main-diagonal & reciprocal intersections
+            var d2 = w * w + h * h;
+            var eyeY1 = (h * w * w) / d2;
+            var eyeY2 = h - eyeY1;
+            if (Math.abs(eyeY1 - h / 2) > 0.5) {
+                desc.lines.push([0, eyeY1, w, eyeY1]);
+                desc.lines.push([0, eyeY2, w, eyeY2]);
+            }
+            return desc;
+        }
+    });
+
+    // 8. V Arrangement (True circles using r = Math.min(w, h) * 0.11)
+    Reg.register({
+        id: "varrange",
+        layerName: "SwissGrid_VArrange",
+        displayName: "V Arrangement",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            desc.lines.push([0, 0, w / 2, h]);
+            desc.lines.push([w / 2, h, w, 0]);
+            var r = Math.min(w, h) * 0.11;
+            desc.ellipses.push({ cx: w * 0.78, cy: h * 0.22, rx: r, ry: r });
+            desc.ellipses.push({ cx: w * 0.78, cy: h * 0.78, rx: r, ry: r });
+            return desc;
+        }
+    });
+
+    // 9. Isometric (30 deg) - proportional step + safety cap
+    Reg.register({
+        id: "isometric",
+        layerName: "SwissGrid_Isometric",
+        displayName: "Isometric (30 deg)",
+        category: "Modular & Columns",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var slope = 0.577350269;
+            var maxPerDir = Math.max(4, Math.floor((opts.maxPrimitives || 120) / 3));
+            var spanDiag = h + w * slope;
+            var step = Geo.calcProportionalStep(w, h, 0.08, 6, maxPerDir, spanDiag);
+
+            for (var x = step; x < w; x += step) {
+                desc.lines.push([x, 0, x, h]);
+            }
+            for (var c1 = -w * slope; c1 < h; c1 += step) {
+                desc.lines.push([0, c1, w, slope * w + c1]);
+            }
+            for (var c2 = 0; c2 < h + w * slope; c2 += step) {
+                desc.lines.push([0, c2, w, -slope * w + c2]);
+            }
+            return desc;
+        }
+    });
+
+    // 10. Dimetric (2:1) - proportional step + safety cap
+    Reg.register({
+        id: "dimetric",
+        layerName: "SwissGrid_Dimetric",
+        displayName: "Dimetric (2:1)",
+        category: "Modular & Columns",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var slope = 0.5;
+            var maxPerDir = Math.max(4, Math.floor((opts.maxPrimitives || 120) / 3));
+            var spanDiag = h + w * slope;
+            var step = Geo.calcProportionalStep(w, h, 0.095, 6, maxPerDir, spanDiag);
+
+            for (var x = step; x < w; x += step) {
+                desc.lines.push([x, 0, x, h]);
+            }
+            for (var c1 = -w * slope; c1 < h; c1 += step) {
+                desc.lines.push([0, c1, w, slope * w + c1]);
+            }
+            for (var c2 = 0; c2 < h + w * slope; c2 += step) {
+                desc.lines.push([0, c2, w, -slope * w + c2]);
+            }
+            return desc;
+        }
+    });
+
+    // 11-13. Modular 4, 6, 12
+    registerModular(4);
+    registerModular(6);
+    registerModular(12);
+
+    // 14-19. Columns 1-6 (Proportional margins & gutters)
+    registerNCols(1, 0.055, 0);
+    registerNCols(2, 0.055, 0.028);
+    registerNCols(3, 0.055, 0.025);
+    registerNCols(4, 0.045, 0.018);
+    registerNCols(5, 0.038, 0.014);
+    registerNCols(6, 0.030, 0.011);
+
+    // 20-25. Rows 1-6 (Proportional margins & gutters)
+    registerNRows(1, 0.055, 0);
+    registerNRows(2, 0.055, 0.028);
+    registerNRows(3, 0.055, 0.025);
+    registerNRows(4, 0.045, 0.018);
+    registerNRows(5, 0.038, 0.014);
+    registerNRows(6, 0.030, 0.011);
+
+    // 26. Golden Rows
+    Reg.register({
+        id: "rowgolden",
+        layerName: "SwissGrid_RowGolden",
+        displayName: "Golden Rows",
+        category: "Modular & Columns",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var yPercents = [0.146, 0.382, 0.618, 0.854];
+            desc.snapCells.xBounds = [0, w];
+            desc.snapCells.yBounds = [0];
+            for (var j = 0; j < yPercents.length; j++) {
+                var y = h * yPercents[j];
+                desc.lines.push([0, y, w, y]);
+                desc.guidesH.push(y);
+                desc.snapCells.yBounds.push(y);
+            }
+            desc.snapCells.yBounds.push(h);
+            return desc;
+        }
+    });
+
+    // 27. Diagonal Grid
+    Reg.register({
+        id: "diagonal",
+        layerName: "SwissGrid_Diagonal",
+        displayName: "Diagonal Grid",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            desc.lines.push([0, 0, w, h], [0, h, w, 0]);
+            return desc;
+        }
+    });
+
+    // 28. Baseline Grid (Explicitly supportsGuides: true, proportional + safety cap)
+    Reg.register({
+        id: "baseline",
+        layerName: "SwissGrid_Baseline",
+        displayName: "Baseline Grid",
+        category: "Typography & Logo",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        supportsResponsive: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxCount = opts.maxPrimitives || 120;
+            var ratio = opts.isPreview ? 0.14 : 0.037;
+            var step = Geo.calcProportionalStep(w, h, ratio, 6, maxCount, h);
+            desc.snapCells.xBounds = [0, w];
+            desc.snapCells.yBounds = [0];
+            for (var y = step; y < h - 0.5; y += step) {
+                desc.lines.push([0, y, w, y]);
+                desc.guidesH.push(y);
+                desc.snapCells.yBounds.push(y);
+            }
+            desc.snapCells.yBounds.push(h);
+            return desc;
+        }
+    });
+
+    // 29. Tschichold Canon (Full 9x9 + diagonals in BOTH preview and comp)
+    Reg.register({
+        id: "tschichold",
+        layerName: "SwissGrid_Tschichold",
+        displayName: "Tschichold Canon",
+        category: "Typography & Logo",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            desc.snapCells.xBounds = [0];
+            desc.snapCells.yBounds = [0];
+            for (var i = 1; i < 9; i++) {
+                var x = (w / 9) * i;
+                desc.lines.push([x, 0, x, h]);
+                desc.guidesV.push(x);
+                desc.snapCells.xBounds.push(x);
+            }
+            for (var j = 1; j < 9; j++) {
+                var y = (h / 9) * j;
+                desc.lines.push([0, y, w, y]);
+                desc.guidesH.push(y);
+                desc.snapCells.yBounds.push(y);
+            }
+            desc.snapCells.xBounds.push(w);
+            desc.snapCells.yBounds.push(h);
+            desc.lines.push([0, 0, w, h], [w, 0, 0, h]);
+            return desc;
+        }
+    });
+
+    // 30. Circles
+    Reg.register({
+        id: "circles",
+        layerName: "SwissGrid_Circles",
+        displayName: "Circles",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            var maxR = Math.sqrt((w / 2) * (w / 2) + (h / 2) * (h / 2));
+            var rades = [1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1.0];
+            for (var r = 0; r < rades.length; r++) {
+                var rad = maxR * rades[r];
+                desc.ellipses.push({ cx: w / 2, cy: h / 2, rx: rad, ry: rad });
+            }
+            desc.lines.push([w / 2, 0, w / 2, h], [0, h / 2, w, h / 2]);
+            return desc;
+        }
+    });
+
+    // 31. Triangulated (Proportional step + safety cap)
+    Reg.register({
+        id: "triangulated",
+        layerName: "SwissGrid_Triangulated",
+        displayName: "Triangles",
+        category: "Modular & Columns",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var slope = 1.7320508;
+            var maxPerDir = Math.max(4, Math.floor((opts.maxPrimitives || 120) / 3));
+            var span = w + 2 * (h / slope);
+            var S = Geo.calcProportionalStep(w, h, 0.095, 8, maxPerDir, span);
+            var H = S * 0.8660254;
+            if ((h / H) > maxPerDir) {
+                H = h / maxPerDir;
+            }
+
+            for (var y = H; y < h - 0.5; y += H) {
+                desc.lines.push([0, y, w, y]);
+            }
+            for (var off1 = -h / slope; off1 < w + h / slope; off1 += S) {
+                desc.lines.push([off1, 0, off1 + h / slope, h]);
+            }
+            for (var off2 = 0; off2 < w + 2 * h / slope; off2 += S) {
+                desc.lines.push([off2, 0, off2 - h / slope, h]);
+            }
+            return desc;
+        }
+    });
+
+    // 32. Polar Grid
+    Reg.register({
+        id: "polar",
+        layerName: "SwissGrid_Polar",
+        displayName: "Polar Grid",
+        category: "Composition",
+        supportsGuides: false,
+        supportsFlipRotate: true,
+        generate: function(w, h, opts) {
+            var desc = Geo.createDescriptor();
+            var maxR = Math.sqrt((w / 2) * (w / 2) + (h / 2) * (h / 2));
+            var rades = [1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1.0];
+            for (var r = 0; r < rades.length; r++) {
+                var rad = maxR * rades[r];
+                desc.ellipses.push({ cx: w / 2, cy: h / 2, rx: rad, ry: rad });
+            }
+            desc.lines.push([w / 2, 0, w / 2, h], [0, h / 2, w, h / 2]);
+
+            var stepDeg = opts.isPreview ? 45 : 15;
+            var rMax = Math.max(w, h);
+            for (var angle = stepDeg; angle < 180; angle += stepDeg) {
+                if (angle === 90) continue;
+                var radAng = (angle * Math.PI) / 180;
+                desc.lines.push([
+                    w / 2 + rMax * Math.cos(radAng),
+                    h / 2 + rMax * Math.sin(radAng),
+                    w / 2 - rMax * Math.cos(radAng),
+                    h / 2 - rMax * Math.sin(radAng)
+                ]);
+            }
+            return desc;
+        }
+    });
+
+    // 33. Advanced Van de Graaf (Full 9x9 + diagonals + V-lines in BOTH preview and comp)
+    Reg.register({
+        id: "vdgadvanced",
+        layerName: "SwissGrid_VDGAdv",
+        displayName: "Adv Van de Graaf",
+        category: "Typography & Logo",
+        supportsGuides: true,
+        supportsFlipRotate: true,
+        generate: function(w, h) {
+            var desc = Geo.createDescriptor();
+            desc.snapCells.xBounds = [0];
+            desc.snapCells.yBounds = [0];
+            for (var i = 1; i < 9; i++) {
+                var x = (w / 9) * i;
+                desc.lines.push([x, 0, x, h]);
+                desc.guidesV.push(x);
+                desc.snapCells.xBounds.push(x);
+            }
+            for (var j = 1; j < 9; j++) {
+                var y = (h / 9) * j;
+                desc.lines.push([0, y, w, y]);
+                desc.guidesH.push(y);
+                desc.snapCells.yBounds.push(y);
+            }
+            desc.snapCells.xBounds.push(w);
+            desc.snapCells.yBounds.push(h);
+            desc.lines.push([0, 0, w, h], [w, 0, 0, h], [w / 2, 0, 0, h], [w / 2, 0, w, h]);
+            return desc;
+        }
+    });
+})(SwissStudio);

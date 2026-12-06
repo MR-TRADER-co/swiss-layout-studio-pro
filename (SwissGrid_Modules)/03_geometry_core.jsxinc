@@ -1,0 +1,430 @@
+/*
+ * Swiss Layout Studio Pro v1.0.0 â€” 03_geometry_core.jsxinc
+ * Author: MR-TRADER-co (https://github.com/MR-TRADER-co)
+ * Repository: https://github.com/MR-TRADER-co/swiss-layout-studio-pro
+ * License: MIT | Copyright (c) 2026 MR-TRADER-co
+ * 03_geometry_core.jsxinc
+ * Single Source of Truth: GridRegistry & GeometryEngine
+ * Handles unified descriptor format, post-transform pipeline (Flip / Rotate / PAR),
+ * resolution-independent scaling, and primitive safety caps.
+ */
+(function(S) {
+    var Utils = S.Utils;
+    var StringHelper = Utils.StringHelper;
+    var MathHelper = Utils.MathHelper;
+
+    var _registryList = [];
+    var _registryMap = {};
+
+    var GridRegistry = {
+        register: function(descriptor) {
+            if (!descriptor || !descriptor.id || typeof descriptor.generate !== "function") {
+                throw new Error("GridRegistry: Invalid grid descriptor.");
+            }
+            var item = {
+                id: descriptor.id,
+                layerName: descriptor.layerName || ("SwissGrid_" + descriptor.id),
+                displayName: descriptor.displayName || descriptor.id,
+                category: descriptor.category || "Composition",
+                supportsGuides: (typeof descriptor.supportsGuides === "boolean") ? descriptor.supportsGuides : false,
+                supportsFlipRotate: (typeof descriptor.supportsFlipRotate === "boolean") ? descriptor.supportsFlipRotate : true,
+                supportsMatte: (typeof descriptor.supportsMatte === "boolean") ? descriptor.supportsMatte : false,
+                supportsResponsive: (typeof descriptor.supportsResponsive === "boolean") ? descriptor.supportsResponsive : false,
+                isPerspective: (typeof descriptor.isPerspective === "boolean") ? descriptor.isPerspective : false,
+                generate: descriptor.generate
+            };
+            if (_registryMap[item.id]) {
+                for (var i = 0; i < _registryList.length; i++) {
+                    if (_registryList[i].id === item.id) {
+                        _registryList[i] = item;
+                        break;
+                    }
+                }
+            } else {
+                _registryList.push(item);
+            }
+            _registryMap[item.id] = item;
+            return item;
+        },
+        get: function(id) {
+            return _registryMap[id] || null;
+        },
+        getAll: function() {
+            return _registryList;
+        },
+        filter: function(opts) {
+            var o = opts || {};
+            var cat = o.category || "All";
+            var search = StringHelper.trim(o.searchText || "");
+            var onlyGuides = !!o.onlyGuides;
+            var out = [];
+            for (var i = 0; i < _registryList.length; i++) {
+                var item = _registryList[i];
+                if (onlyGuides && !item.supportsGuides) continue;
+                if (cat !== "All" && item.category !== cat) continue;
+                if (search && !StringHelper.contains(item.displayName, search) &&
+                    !StringHelper.contains(item.id, search) &&
+                    !StringHelper.contains(item.category, search)) {
+                    continue;
+                }
+                out.push(item);
+            }
+            return out;
+        }
+    };
+
+    function createDescriptor() {
+        return {
+            lines: [],
+            minorLines: [],
+            rects: [],
+            polylines: [],
+            ellipses: [],
+            arcs: [],
+            dots: [],
+            labels: [],
+            matteRect: null,
+            guidesV: [],
+            guidesH: [],
+            snapCells: { xBounds: [], yBounds: [] },
+            perspectivePoints: null,
+            horizonY: null
+        };
+    }
+
+    function fitAspectRect(w, h, targetAspect) {
+        var rw, rh, rx, ry;
+        if (w / h >= targetAspect) {
+            rh = h;
+            rw = h * targetAspect;
+            rx = (w - rw) / 2;
+            ry = 0;
+        } else {
+            rw = w;
+            rh = w / targetAspect;
+            rx = 0;
+            ry = (h - rh) / 2;
+        }
+        return { x: rx, y: ry, w: rw, h: rh };
+    }
+
+    function calcProportionalStep(w, h, ratio, minPx, maxCount, spanLength) {
+        var baseMin = (typeof minPx === "number") ? minPx : 6;
+        var step = Math.max(baseMin, Math.min(w, h) * ratio);
+        if (maxCount > 0 && spanLength > 0 && (spanLength / step) > maxCount) {
+            step = spanLength / maxCount;
+        }
+        return step;
+    }
+
+    function addRectLines(desc, x, y, w, h) {
+        desc.lines.push([x, y, x + w, y]);
+        desc.lines.push([x + w, y, x + w, y + h]);
+        desc.lines.push([x + w, y + h, x, y + h]);
+        desc.lines.push([x, y + h, x, y]);
+    }
+
+    function transformDescriptor(desc, genW, genH, outW, outH, rot, flipH, flipV, par) {
+        var result = createDescriptor();
+        var i;
+
+        function rotPoint(x, y) {
+            if (rot === 90) return [outW - y, x];
+            if (rot === 180) return [outW - x, outH - y];
+            if (rot === 270) return [y, outH - x];
+            return [x, y];
+        }
+
+        function flipPoint(pt) {
+            var x = flipH ? (outW - pt[0]) : pt[0];
+            var y = flipV ? (outH - pt[1]) : pt[1];
+            return [x / par, y];
+        }
+
+        function mapPoint(x, y) {
+            return flipPoint(rotPoint(x, y));
+        }
+
+        // 1. Primary & Minor Lines
+        if (desc.lines) {
+            for (i = 0; i < desc.lines.length; i++) {
+                var ln = desc.lines[i];
+                var p1 = mapPoint(ln[0], ln[1]);
+                var p2 = mapPoint(ln[2], ln[3]);
+                result.lines.push([p1[0], p1[1], p2[0], p2[1]]);
+            }
+        }
+        if (desc.minorLines) {
+            for (i = 0; i < desc.minorLines.length; i++) {
+                var mln = desc.minorLines[i];
+                var mp1 = mapPoint(mln[0], mln[1]);
+                var mp2 = mapPoint(mln[2], mln[3]);
+                result.minorLines.push([mp1[0], mp1[1], mp2[0], mp2[1]]);
+            }
+        }
+
+        // 1b. Rectangles (Bento, Tint Zones, Safe Zones)
+        if (desc.rects) {
+            for (i = 0; i < desc.rects.length; i++) {
+                var rc = desc.rects[i];
+                var rc1 = mapPoint(rc.x, rc.y);
+                var rc2 = mapPoint(rc.x + rc.w, rc.y + rc.h);
+                var rMinX = Math.min(rc1[0], rc2[0]);
+                var rMaxX = Math.max(rc1[0], rc2[0]);
+                var rMinY = Math.min(rc1[1], rc2[1]);
+                var rMaxY = Math.max(rc1[1], rc2[1]);
+                result.rects.push({
+                    x: rMinX,
+                    y: rMinY,
+                    w: rMaxX - rMinX,
+                    h: rMaxY - rMinY,
+                    radius: rc.radius || 0,
+                    isTintZone: !!rc.isTintZone
+                });
+            }
+        }
+
+        // 1c. Polylines (Curves, Sine-Wave, Curvilinear Fisheye)
+        if (desc.polylines) {
+            for (i = 0; i < desc.polylines.length; i++) {
+                var pl = desc.polylines[i];
+                var outPl = [];
+                for (var pi = 0; pi < pl.length; pi++) {
+                    outPl.push(mapPoint(pl[pi][0], pl[pi][1]));
+                }
+                result.polylines.push(outPl);
+            }
+        }
+
+        // 2. Ellipses
+        if (desc.ellipses) {
+            for (i = 0; i < desc.ellipses.length; i++) {
+                var el = desc.ellipses[i];
+                var cp = mapPoint(el.cx, el.cy);
+                var rx = (rot === 90 || rot === 270) ? el.ry : el.rx;
+                var ry = (rot === 90 || rot === 270) ? el.rx : el.ry;
+                result.ellipses.push({
+                    cx: cp[0],
+                    cy: cp[1],
+                    rx: rx / par,
+                    ry: ry
+                });
+            }
+        }
+
+        // 3. Arcs
+        if (desc.arcs) {
+            for (i = 0; i < desc.arcs.length; i++) {
+                var arc = desc.arcs[i];
+                var acp = mapPoint(arc.cx, arc.cy);
+                var sa = arc.startAngle;
+                var ea = arc.endAngle;
+                var dAng = 0;
+                if (rot === 90) dAng = Math.PI * 0.5;
+                else if (rot === 180) dAng = Math.PI;
+                else if (rot === 270) dAng = -Math.PI * 0.5;
+                sa += dAng;
+                ea += dAng;
+
+                var tmpSa, tmpEa;
+                if (flipH) {
+                    tmpSa = Math.PI - ea;
+                    tmpEa = Math.PI - sa;
+                    sa = tmpSa;
+                    ea = tmpEa;
+                }
+                if (flipV) {
+                    tmpSa = -ea;
+                    tmpEa = -sa;
+                    sa = tmpSa;
+                    ea = tmpEa;
+                }
+
+                var baseRx = (typeof arc.rx === "number") ? arc.rx : arc.r;
+                var baseRy = (typeof arc.ry === "number") ? arc.ry : arc.r;
+                var arcRx = (rot === 90 || rot === 270) ? baseRy : baseRx;
+                var arcRy = (rot === 90 || rot === 270) ? baseRx : baseRy;
+
+                result.arcs.push({
+                    cx: acp[0],
+                    cy: acp[1],
+                    r: arc.r,
+                    rx: arcRx / par,
+                    ry: arcRy,
+                    startAngle: sa,
+                    endAngle: ea,
+                    segments: arc.segments || 15
+                });
+            }
+        }
+
+        // 4. Dots / Crosshairs / Brackets / Ticks
+        if (desc.dots) {
+            for (i = 0; i < desc.dots.length; i++) {
+                var dt = desc.dots[i];
+                var dp = mapPoint(dt.x, dt.y);
+                var dx = (typeof dt.dx === "number") ? dt.dx : 0;
+                var dy = (typeof dt.dy === "number") ? dt.dy : 0;
+                var ddp = mapPoint(dt.x + dx, dt.y + dy);
+                result.dots.push({
+                    x: dp[0],
+                    y: dp[1],
+                    r: dt.r,
+                    rx: dt.r / par,
+                    ry: dt.r,
+                    dx: ddp[0] - dp[0],
+                    dy: ddp[1] - dp[1],
+                    style: dt.style || "dot"
+                });
+            }
+        }
+
+        // 4b. Overlay Labels
+        if (desc.labels) {
+            for (i = 0; i < desc.labels.length; i++) {
+                var lb = desc.labels[i];
+                var lp = mapPoint(lb.x, lb.y);
+                result.labels.push({
+                    text: lb.text,
+                    x: lp[0],
+                    y: lp[1],
+                    align: lb.align || "center",
+                    role: lb.role || "coord"
+                });
+            }
+        }
+
+        // 5. Matte Rect
+        if (desc.matteRect) {
+            var mr = desc.matteRect;
+            var c1 = mapPoint(mr.x, mr.y);
+            var c2 = mapPoint(mr.x + mr.w, mr.y + mr.h);
+            var minX = Math.min(c1[0], c2[0]);
+            var maxX = Math.max(c1[0], c2[0]);
+            var minY = Math.min(c1[1], c2[1]);
+            var maxY = Math.max(c1[1], c2[1]);
+            result.matteRect = {
+                x: minX,
+                y: minY,
+                w: maxX - minX,
+                h: maxY - minY
+            };
+        }
+
+        // 6. Guides
+        var rawV = desc.guidesV || [];
+        var rawH = desc.guidesH || [];
+        var newV = [];
+        var newH = [];
+
+        for (i = 0; i < rawV.length; i++) {
+            var vx = rawV[i];
+            if (rot === 90) newH.push(vx);
+            else if (rot === 180) newV.push(outW - vx);
+            else if (rot === 270) newH.push(outH - vx);
+            else newV.push(vx);
+        }
+        for (i = 0; i < rawH.length; i++) {
+            var hy = rawH[i];
+            if (rot === 90) newV.push(outW - hy);
+            else if (rot === 180) newH.push(outH - hy);
+            else if (rot === 270) newV.push(hy);
+            else newH.push(hy);
+        }
+        for (i = 0; i < newV.length; i++) {
+            var fv = flipH ? (outW - newV[i]) : newV[i];
+            result.guidesV.push(fv / par);
+        }
+        for (i = 0; i < newH.length; i++) {
+            var fh = flipV ? (outH - newH[i]) : newH[i];
+            result.guidesH.push(fh);
+        }
+        result.guidesV = MathHelper.uniqueSortedNumbers(result.guidesV, 0.01);
+        result.guidesH = MathHelper.uniqueSortedNumbers(result.guidesH, 0.01);
+
+        // 7. Snap Cells
+        var sx = (desc.snapCells && desc.snapCells.xBounds) ? desc.snapCells.xBounds : [];
+        var sy = (desc.snapCells && desc.snapCells.yBounds) ? desc.snapCells.yBounds : [];
+        var outSX = [];
+        var outSY = [];
+
+        for (i = 0; i < sx.length; i++) {
+            if (rot === 90) outSY.push(sx[i]);
+            else if (rot === 180) outSX.push(outW - sx[i]);
+            else if (rot === 270) outSY.push(outH - sx[i]);
+            else outSX.push(sx[i]);
+        }
+        for (i = 0; i < sy.length; i++) {
+            if (rot === 90) outSX.push(outW - sy[i]);
+            else if (rot === 180) outSY.push(outH - sy[i]);
+            else if (rot === 270) outSX.push(sy[i]);
+            else outSY.push(sy[i]);
+        }
+        for (i = 0; i < outSX.length; i++) {
+            result.snapCells.xBounds.push((flipH ? (outW - outSX[i]) : outSX[i]) / par);
+        }
+        for (i = 0; i < outSY.length; i++) {
+            result.snapCells.yBounds.push(flipV ? (outH - outSY[i]) : outSY[i]);
+        }
+        result.snapCells.xBounds = MathHelper.uniqueSortedNumbers(result.snapCells.xBounds, 0.01);
+        result.snapCells.yBounds = MathHelper.uniqueSortedNumbers(result.snapCells.yBounds, 0.01);
+
+        // 8. Perspective metadata
+        if (desc.perspectivePoints) {
+            result.perspectivePoints = [];
+            for (i = 0; i < desc.perspectivePoints.length; i++) {
+                var vp = desc.perspectivePoints[i];
+                var tp = mapPoint(vp.x, vp.y);
+                result.perspectivePoints.push({
+                    name: vp.name,
+                    x: tp[0],
+                    y: tp[1]
+                });
+            }
+        }
+        if (typeof desc.horizonY === "number") {
+            var hp = mapPoint(genW * 0.5, desc.horizonY);
+            result.horizonY = hp[1];
+        }
+
+        return result;
+    }
+
+    var GeometryEngine = {
+        createDescriptor: createDescriptor,
+        fitAspectRect: fitAspectRect,
+        calcProportionalStep: calcProportionalStep,
+        addRectLines: addRectLines,
+        transformDescriptor: transformDescriptor,
+        getGeometry: function(id, w, h, opts) {
+            var gridDef = GridRegistry.get(id);
+            if (!gridDef) return null;
+
+            var o = opts || {};
+            var isPreview = !!o.isPreview;
+            var par = (!isPreview && typeof o.pixelAspect === "number" && o.pixelAspect > 0) ? o.pixelAspect : 1;
+            var visW = w * par;
+            var visH = h;
+
+            var rot = gridDef.supportsFlipRotate ? (o.rotationDeg || 0) : 0;
+            var flipH = gridDef.supportsFlipRotate ? !!o.flipH : false;
+            var flipV = gridDef.supportsFlipRotate ? !!o.flipV : false;
+
+            var genW = (rot === 90 || rot === 270) ? visH : visW;
+            var genH = (rot === 90 || rot === 270) ? visW : visH;
+
+            var genOpts = {
+                isPreview: isPreview,
+                maxPrimitives: (typeof o.maxPrimitives === "number") ? o.maxPrimitives : (isPreview ? 30 : 120)
+            };
+
+            var raw = gridDef.generate(genW, genH, genOpts);
+            if (!raw) raw = createDescriptor();
+
+            return transformDescriptor(raw, genW, genH, visW, visH, rot, flipH, flipV, par);
+        }
+    };
+
+    S.GridRegistry = GridRegistry;
+    S.GeometryEngine = GeometryEngine;
+})(SwissStudio);
